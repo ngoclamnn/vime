@@ -1,0 +1,6 @@
+[package]
+name = "vime-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Deferred Linux input backend (IBus/Fcitx5) for Vime"

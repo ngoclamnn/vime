@@ -1,0 +1,12 @@
+[package]
+name = "vime-config"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Configuration persistence shared by Vime GUI and platform backends"
+
+[dependencies]
+vime-core = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
+dirs = { workspace = true }

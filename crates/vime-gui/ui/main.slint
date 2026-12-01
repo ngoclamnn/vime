@@ -1,0 +1,758 @@
+// Vime settings window.
+//
+// The UI is intentionally built from primitive elements so it does not depend
+// on a particular widget style. All state lives in Rust; the Slint side sends
+// changes through callbacks.
+
+export struct MacroRow {
+    trigger: string,
+    replacement: string,
+    enabled: bool,
+}
+
+component Toggle inherits Rectangle {
+    in-out property <bool> checked: false;
+    callback toggled(bool);
+
+    width: 46px;
+    height: 26px;
+    border-radius: 13px;
+    background: checked ? #16a34a : #cbd5e1;
+    animate background { duration: 140ms; }
+
+    Rectangle {
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: white;
+        y: 3px;
+        x: checked ? parent.width - self.width - 3px : 3px;
+        animate x { duration: 140ms; }
+    }
+
+    TouchArea {
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+component PillButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 32px;
+    border-radius: 6px;
+    background: active ? #0f172a : #e2e8f0;
+    animate background { duration: 120ms; }
+
+    Text {
+        text: root.label;
+        color: root.active ? white : #334155;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 34px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: primary ? #0f172a : (danger ? #fecaca : #cbd5e1);
+    background: primary ? #0f172a : (danger ? #fef2f2 : white);
+
+    Text {
+        text: root.label;
+        color: root.primary ? white : (root.danger ? #b91c1c : #0f172a);
+        font-size: 13px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component NavButton inherits Rectangle {
+    in property <string> label;
+    in property <string> glyph;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 44px;
+    border-radius: 8px;
+    background: active ? #eff6ff : transparent;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+        alignment: start;
+
+        Text {
+            text: root.glyph;
+            font-size: 16px;
+            color: root.active ? #1d4ed8 : #64748b;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.label;
+            font-size: 14px;
+            font-weight: root.active ? 600 : 400;
+            color: root.active ? #1d4ed8 : #334155;
+            vertical-alignment: center;
+        }
+    }
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component TextField inherits Rectangle {
+    in-out property <string> text;
+    callback edited(string);
+
+    height: 36px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: #cbd5e1;
+    background: white;
+
+    TextInput {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        vertical-alignment: center;
+        font-size: 14px;
+        color: #0f172a;
+        single-line: true;
+        text: root.text;
+        edited => {
+            root.text = self.text;
+            root.edited(self.text);
+        }
+    }
+}
+
+
+export component AppWindow inherits Window {
+    title: "Vime — Bộ gõ tiếng Việt";
+    width: 780px;
+    height: 580px;
+    background: #f8fafc;
+
+    in-out property <bool> enabled: true;
+    in-out property <int> tab: 0;
+    in-out property <bool> modern-tone: true;
+    in-out property <bool> auto-restore: true;
+    in-out property <bool> macros-enabled: true;
+    in-out property <int> injection: 0;
+    in-out property <string> hotkey: "Alt+Z";
+    in-out property <[MacroRow]> macros: [];
+
+    in property <string> status-text: "Sẵn sàng";
+    in property <string> version: "0.1.0";
+    in property <string> config-path: "";
+    in property <string> backend-note: "";
+
+    callback toggle-enabled();
+    callback save-requested();
+    callback tone-style-changed(int);
+    callback auto-restore-changed(bool);
+    callback macros-enabled-changed(bool);
+    callback injection-changed(int);
+    callback hotkey-changed(string);
+    callback macro-changed(int, string, string, bool);
+    callback add-macro();
+    callback remove-macro(int);
+    callback open-config-folder();
+
+    VerticalLayout {
+        // ------------------------------------------------------------------
+        // Header
+        // ------------------------------------------------------------------
+        Rectangle {
+            height: 76px;
+            background: #0f172a;
+
+            HorizontalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                spacing: 16px;
+
+                Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 10px;
+                    background: #2563eb;
+                    Text {
+                        text: "V";
+                        color: white;
+                        font-size: 22px;
+                        font-weight: 800;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Text {
+                        text: "Vime";
+                        color: white;
+                        font-size: 20px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: "Bộ gõ tiếng Việt cho Linux và Windows";
+                        color: #94a3b8;
+                        font-size: 12px;
+                    }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                Text {
+                    text: root.enabled ? "Tiếng Việt" : "English";
+                    color: root.enabled ? #4ade80 : #94a3b8;
+                    font-size: 13px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+
+                Toggle {
+                    checked: root.enabled;
+                    toggled(v) => {
+                        root.enabled = v;
+                        root.toggle-enabled();
+                    }
+                }
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // Body
+        // ------------------------------------------------------------------
+        HorizontalLayout {
+            Rectangle {
+                width: 200px;
+                background: white;
+                border-width: 1px;
+                border-color: #e2e8f0;
+
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 6px;
+
+                    NavButton {
+                        label: "Chung";
+                        glyph: "⌨";
+                        active: root.tab == 0;
+                        clicked => { root.tab = 0; }
+                    }
+                    NavButton {
+                        label: "Gõ tắt";
+                        glyph: "✦";
+                        active: root.tab == 1;
+                        clicked => { root.tab = 1; }
+                    }
+                    NavButton {
+                        label: "Hệ thống";
+                        glyph: "⚙";
+                        active: root.tab == 2;
+                        clicked => { root.tab = 2; }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    Rectangle {
+                        height: 96px;
+                        border-radius: 8px;
+                        background: #f1f5f9;
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 4px;
+                            Text {
+                                text: "Mẹo";
+                                font-size: 12px;
+                                font-weight: 700;
+                                color: #0f172a;
+                            }
+                            Text {
+                                text: "Nhấn Alt+Z để chuyển nhanh giữa tiếng Việt và tiếng Anh.";
+                                font-size: 11px;
+                                color: #64748b;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --------------------------------------------------------------
+            // Content
+            // --------------------------------------------------------------
+            Rectangle {
+                background: #f8fafc;
+                clip: true;
+
+                if root.tab == 0 : Flickable {
+                    content-width: self.width;
+                    content-height: general-content.preferred-height;
+                    general-content := VerticalLayout {
+                        padding: 24px;
+                        spacing: 18px;
+
+                        Text {
+                            text: "Chung";
+                            font-size: 22px;
+                            font-weight: 700;
+                            color: #0f172a;
+                        }
+
+                        Rectangle {
+                            border-radius: 10px;
+                            background: white;
+                            border-width: 1px;
+                            border-color: #e2e8f0;
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 14px;
+
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    VerticalLayout {
+                                        Text {
+                                            text: "Bật gõ tiếng Việt";
+                                            font-size: 14px;
+                                            font-weight: 600;
+                                            color: #0f172a;
+                                        }
+                                        Text {
+                                            text: "Tắt để gõ tiếng Anh mà không bị biến đổi.";
+                                            font-size: 12px;
+                                            color: #64748b;
+                                        }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Toggle {
+                                        checked: root.enabled;
+                                        toggled(v) => {
+                                            root.enabled = v;
+                                            root.toggle-enabled();
+                                        }
+                                    }
+                                }
+
+                                Rectangle { height: 1px; background: #e2e8f0; }
+
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    VerticalLayout {
+                                        Text {
+                                            text: "Kiểu đặt dấu";
+                                            font-size: 14px;
+                                            font-weight: 600;
+                                            color: #0f172a;
+                                        }
+                                        Text {
+                                            text: "Ảnh hưởng đến các vần mở oa, oe, uy.";
+                                            font-size: 12px;
+                                            color: #64748b;
+                                        }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        width: 190px;
+                                        PillButton {
+                                            label: "Hòa (cũ)";
+                                            active: !root.modern-tone;
+                                            clicked => {
+                                                root.modern-tone = false;
+                                                root.tone-style-changed(0);
+                                            }
+                                        }
+                                        PillButton {
+                                            label: "Hoà (mới)";
+                                            active: root.modern-tone;
+                                            clicked => {
+                                                root.modern-tone = true;
+                                                root.tone-style-changed(1);
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Rectangle { height: 1px; background: #e2e8f0; }
+
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    VerticalLayout {
+                                        Text {
+                                            text: "Tự động khôi phục tiếng Anh";
+                                            font-size: 14px;
+                                            font-weight: 600;
+                                            color: #0f172a;
+                                        }
+                                        Text {
+                                            text: "Trả lại từ gốc khi phát hiện từ tiếng Anh ở cuối từ.";
+                                            font-size: 12px;
+                                            color: #64748b;
+                                        }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Toggle {
+                                        checked: root.auto-restore;
+                                        toggled(v) => {
+                                            root.auto-restore = v;
+                                            root.auto-restore-changed(v);
+                                        }
+                                    }
+                                }
+
+                                Rectangle { height: 1px; background: #e2e8f0; }
+
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    VerticalLayout {
+                                        Text {
+                                            text: "Gõ tắt";
+                                            font-size: 14px;
+                                            font-weight: 600;
+                                            color: #0f172a;
+                                        }
+                                        Text {
+                                            text: "Mở rộng cụm từ viết tắt khi kết thúc từ.";
+                                            font-size: 12px;
+                                            color: #64748b;
+                                        }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Toggle {
+                                        checked: root.macros-enabled;
+                                        toggled(v) => {
+                                            root.macros-enabled = v;
+                                            root.macros-enabled-changed(v);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text { text: "Xem trước"; font-size: 13px; font-weight: 700; color: #64748b; }
+
+                        Rectangle {
+                            height: 92px;
+                            border-radius: 10px;
+                            background: #0f172a;
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 6px;
+                                Text {
+                                    text: "Vime — Việt Nam";
+                                    color: white;
+                                    font-size: 18px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: "hoà • thuý • được • người • tiếng Việt";
+                                    color: #94a3b8;
+                                    font-size: 13px;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.tab == 1 : Flickable {
+                    content-width: self.width;
+                    content-height: macros-content.preferred-height;
+                    macros-content := VerticalLayout {
+                        padding: 24px;
+                        spacing: 14px;
+
+                        HorizontalLayout {
+                            Text {
+                                text: "Gõ tắt";
+                                font-size: 22px;
+                                font-weight: 700;
+                                color: #0f172a;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            ActionButton {
+                                label: "+ Thêm";
+                                primary: true;
+                                width: 90px;
+                                clicked => { root.add-macro(); }
+                            }
+                        }
+
+                        Text {
+                            text: "Cụm viết tắt được thay thế khi bạn gõ xong từ. Chữ hoa được giữ theo cách bạn gõ.";
+                            font-size: 12px;
+                            color: #64748b;
+                            wrap: word-wrap;
+                        }
+
+                        Rectangle {
+                            border-radius: 10px;
+                            background: white;
+                            border-width: 1px;
+                            border-color: #e2e8f0;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 10px;
+
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text {
+                                        text: "Viết tắt";
+                                        width: 160px;
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                        color: #64748b;
+                                    }
+                                    Text {
+                                        text: "Thay bằng";
+                                        horizontal-stretch: 1;
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                        color: #64748b;
+                                    }
+                                    Text {
+                                        text: "Bật";
+                                        width: 52px;
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                        color: #64748b;
+                                        horizontal-alignment: center;
+                                    }
+                                    Rectangle { width: 30px; }
+                                }
+
+                                if root.macros.length == 0 : Text {
+                                    text: "Chưa có cụm gõ tắt nào. Nhấn “+ Thêm” để tạo.";
+                                    font-size: 13px;
+                                    color: #94a3b8;
+                                    horizontal-alignment: center;
+                                }
+
+                                for row[i] in root.macros : HorizontalLayout {
+                                    spacing: 10px;
+                                    TextField {
+                                        width: 160px;
+                                        text: row.trigger;
+                                        edited(t) => {
+                                            root.macro-changed(i, t, row.replacement, row.enabled);
+                                        }
+                                    }
+                                    TextField {
+                                        horizontal-stretch: 1;
+                                        text: row.replacement;
+                                        edited(t) => {
+                                            root.macro-changed(i, row.trigger, t, row.enabled);
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: 52px;
+                                        Toggle {
+                                            checked: row.enabled;
+                                            toggled(v) => {
+                                                root.macro-changed(i, row.trigger, row.replacement, v);
+                                            }
+                                        }
+                                    }
+                                    ActionButton {
+                                        width: 30px;
+                                        label: "×";
+                                        danger: true;
+                                        clicked => { root.remove-macro(i); }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: "Mặc định: vn → Việt Nam, hcm → Hồ Chí Minh, ko → không, dc → được, ng → người, sđt → số điện thoại.";
+                            font-size: 11px;
+                            color: #94a3b8;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                if root.tab == 2 : Flickable {
+                    content-width: self.width;
+                    content-height: system-content.preferred-height;
+                    system-content := VerticalLayout {
+                        padding: 24px;
+                        spacing: 16px;
+
+                        Text {
+                            text: "Hệ thống";
+                            font-size: 22px;
+                            font-weight: 700;
+                            color: #0f172a;
+                        }
+
+                        Rectangle {
+                            border-radius: 10px;
+                            background: white;
+                            border-width: 1px;
+                            border-color: #e2e8f0;
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 14px;
+
+                                Text { text: "Phương thức chèn"; font-size: 14px; font-weight: 600; color: #0f172a; }
+                                Text {
+                                    text: "Unicode nhanh và không ảnh hưởng clipboard. Clipboard dùng cho ứng dụng cũ không nhận Unicode.";
+                                    font-size: 12px;
+                                    color: #64748b;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    width: 260px;
+                                    PillButton {
+                                        label: "Unicode";
+                                        active: root.injection == 0;
+                                        clicked => {
+                                            root.injection = 0;
+                                            root.injection-changed(0);
+                                        }
+                                    }
+                                    PillButton {
+                                        label: "Clipboard";
+                                        active: root.injection == 1;
+                                        clicked => {
+                                            root.injection = 1;
+                                            root.injection-changed(1);
+                                        }
+                                    }
+                                }
+
+                                Rectangle { height: 1px; background: #e2e8f0; }
+
+                                Text { text: "Phím tắt chuyển chế độ"; font-size: 14px; font-weight: 600; color: #0f172a; }
+                                TextField {
+                                    width: 180px;
+                                    text: root.hotkey;
+                                    edited(t) => {
+                                        root.hotkey = t;
+                                        root.hotkey-changed(t);
+                                    }
+                                }
+
+                                Rectangle { height: 1px; background: #e2e8f0; }
+
+                                Text { text: "Backend"; font-size: 14px; font-weight: 600; color: #0f172a; }
+                                Text {
+                                    text: root.backend-note;
+                                    font-size: 12px;
+                                    color: #64748b;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            border-radius: 10px;
+                            background: white;
+                            border-width: 1px;
+                            border-color: #e2e8f0;
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 10px;
+
+                                Text { text: "Tệp cấu hình"; font-size: 14px; font-weight: 600; color: #0f172a; }
+                                Text {
+                                    text: root.config-path;
+                                    font-size: 12px;
+                                    color: #334155;
+                                    wrap: word-wrap;
+                                }
+                                ActionButton {
+                                    label: "Mở thư mục cấu hình";
+                                    width: 190px;
+                                    clicked => { root.open-config-folder(); }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            border-radius: 10px;
+                            background: #eff6ff;
+                            border-width: 1px;
+                            border-color: #bfdbfe;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 4px;
+                                Text {
+                                    text: "Vime " + root.version;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    color: #1e3a8a;
+                                }
+                                Text {
+                                    text: "Mã nguồn mở theo giấy phép MIT. Cảm hứng từ GoNhanh (BSD-3-Clause).";
+                                    font-size: 11px;
+                                    color: #1d4ed8;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // Footer
+        // ------------------------------------------------------------------
+        Rectangle {
+            height: 58px;
+            background: white;
+            border-width: 1px;
+            border-color: #e2e8f0;
+
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 12px;
+
+                Text {
+                    text: root.status-text;
+                    font-size: 12px;
+                    color: #64748b;
+                    vertical-alignment: center;
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                ActionButton {
+                    label: "Lưu cài đặt";
+                    primary: true;
+                    width: 130px;
+                    clicked => { root.save-requested(); }
+                }
+            }
+        }
+    }
+}

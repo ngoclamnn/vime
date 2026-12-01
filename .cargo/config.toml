@@ -1,0 +1,4 @@
+# Use dlopen for fontconfig so the build does not require pkg-config or
+# fontconfig development headers on Linux.
+[env]
+RUST_FONTCONFIG_DLOPEN = "1"

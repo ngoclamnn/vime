@@ -1,0 +1,25 @@
+[package]
+name = "vime-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Slint settings application and tray indicator for Vime"
+build = "build.rs"
+
+[dependencies]
+vime-core = { workspace = true }
+vime-config = { workspace = true }
+serde = { workspace = true }
+slint = "1.8"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Feature-unify with Slint so fontconfig is loaded with dlopen instead of
+# requiring pkg-config and fontconfig development headers at build time.
+fontique = { version = "0.12", features = ["fontconfig-dlopen"] }
+
+[target.'cfg(windows)'.dependencies]
+vime-windows = { path = "../vime-windows" }
+tray-icon = "0.19"
+
+[build-dependencies]
+slint-build = "1.8"
