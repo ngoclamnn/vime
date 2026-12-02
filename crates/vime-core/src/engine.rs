@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::buffer::{Diacritic, Tone, Unit};
-use crate::constants::is_vowel;
+use crate::constants::{is_vowel, MAX_WORD_CHARS};
 use crate::restore::{self, RestoreInput};
 use crate::shortcut::{self, Shortcut};
 use crate::syllable;
@@ -20,6 +20,12 @@ pub struct EngineConfig {
     /// Restore English words at word boundaries.
     #[serde(default = "default_true")]
     pub auto_restore: bool,
+    /// When false (default), an explicit double-tap correction (`hí` + `s` ->
+    /// `his`) is still overridden at the boundary when the raw keys form an
+    /// English word, so `hiss` stays `hiss`. When true, the correction wins
+    /// whenever it is itself an English word.
+    #[serde(default)]
+    pub restore_priority: bool,
     /// Enable abbreviations/macros.
     #[serde(default = "default_true")]
     pub macros_enabled: bool,
@@ -36,6 +42,7 @@ impl Default for EngineConfig {
         Self {
             modern_tone: true,
             auto_restore: true,
+            restore_priority: false,
             macros_enabled: true,
             shortcuts: default_shortcuts(),
         }
@@ -109,6 +116,12 @@ pub struct Engine {
     reverted_circumflex: Option<char>,
     pending_u_horn: Option<usize>,
     had_transform: bool,
+    /// A vowel was typed after a tone key had been applied (`there` -> thể).
+    tone_mid_word: bool,
+    /// The user explicitly undid a transformation by double-tapping a key or
+    /// pressing `z` (the Telex remove key). Such a correction takes priority
+    /// over English auto-restore.
+    explicit_revert: bool,
     last_rendered: String,
 }
 
@@ -123,6 +136,8 @@ impl Engine {
             reverted_circumflex: None,
             pending_u_horn: None,
             had_transform: false,
+            tone_mid_word: false,
+            explicit_revert: false,
             last_rendered: String::new(),
         }
     }
@@ -143,6 +158,16 @@ impl Engine {
 
     pub fn raw_text(&self) -> String {
         self.raw.iter().collect()
+    }
+
+    /// Whether the current word is a complete, valid Vietnamese syllable.
+    ///
+    /// This is the same predicate that gates every transformation, so it can be
+    /// used at a word boundary to decide whether the rendering is real
+    /// Vietnamese or an artefact of English letters that happen to be Telex
+    /// modifiers.
+    pub fn is_valid_word(&self) -> bool {
+        validation::is_valid_word(&self.units, self.tone)
     }
 
     /// Render the current word, including its tone mark.
@@ -240,10 +265,6 @@ impl Engine {
             }
 
             if !done && self.config.auto_restore {
-                let structural = matches!(
-                    validation::validate(&self.units, self.tone),
-                    Err(e) if e.is_structural()
-                );
                 let tone_only = self.tone != Tone::Ngang
                     && !self.units.iter().any(|u| u.diacritic != Diacritic::None);
                 if restore::should_restore(RestoreInput {
@@ -251,7 +272,10 @@ impl Engine {
                     rendered: &rendered,
                     had_transform: self.had_transform,
                     tone_only,
-                    structural_error: structural,
+                    tone_mid_word: self.tone_mid_word,
+                    explicit_revert: self.explicit_revert,
+                    restore_priority: self.config.restore_priority,
+                    valid_word: self.is_valid_word(),
                 }) {
                     final_text = raw;
                 }
@@ -271,6 +295,25 @@ impl Engine {
         self.last_rendered.clear();
     }
 
+    /// Replace the current word with its raw keystrokes and end the word.
+    ///
+    /// Used for the Esc key: the first press undoes every transformation of
+    /// the word (`việt` -> `vieett`); a second press finds no word left, the
+    /// step is a no-op and the platform lets the key through to the
+    /// application.
+    pub fn undo_word(&mut self) -> Step {
+        let old = self.last_rendered.clone();
+        let raw = self.raw_text();
+        let step = if raw.is_empty() {
+            Step::pass()
+        } else {
+            diff_replace(&old, &raw, true)
+        };
+        self.reset_word();
+        self.last_rendered.clear();
+        step
+    }
+
     /// Force a full re-render from the raw keys (used after a config change).
     pub fn rebuild(&mut self) {
         let raw = self.raw.clone();
@@ -285,6 +328,8 @@ impl Engine {
         self.reverted_circumflex = fresh.reverted_circumflex;
         self.pending_u_horn = fresh.pending_u_horn;
         self.had_transform = fresh.had_transform;
+        self.tone_mid_word = fresh.tone_mid_word;
+        self.explicit_revert = fresh.explicit_revert;
     }
 
     // -----------------------------------------------------------------
@@ -299,6 +344,8 @@ impl Engine {
         self.reverted_circumflex = None;
         self.pending_u_horn = None;
         self.had_transform = false;
+        self.tone_mid_word = false;
+        self.explicit_revert = false;
     }
 
     fn step_from_render(&mut self, consumed: bool) -> Step {
@@ -311,8 +358,27 @@ impl Engine {
     /// Process a key and update the internal state. Returns whether the key was
     /// consumed (i.e. not inserted literally).
     fn feed_letter(&mut self, c: char) -> bool {
+        // The word buffer is bounded on purpose: no Vietnamese syllable comes
+        // anywhere near `MAX_WORD_CHARS`. Once a run of letters is that long it
+        // cannot be a syllable any more, so the current word is abandoned (the
+        // text already on screen stays) and the key is passed through
+        // literally. This keeps pastes, key repeat and long English runs from
+        // being rewritten character by character.
+        if self.raw.len() >= MAX_WORD_CHARS {
+            self.cancel_word();
+            return false;
+        }
+
         let lower = c.to_ascii_lowercase();
         let caps = c.is_ascii_uppercase();
+
+        // A vowel typed while a tone mark is already applied means the tone
+        // key was not at the end of the word (`there` -> thể). Remember it so
+        // English auto-restore can prefer the raw keys at the boundary.
+        if self.tone != Tone::Ngang && is_vowel(lower) {
+            self.tone_mid_word = true;
+        }
+
         self.raw.push(c);
 
         // 1. Stroke (d -> đ)
@@ -365,6 +431,7 @@ impl Engine {
                     unit.diacritic = Diacritic::None;
                 }
                 self.last = LastTransform::None;
+                self.explicit_revert = true;
                 self.push_normal('d', caps);
                 return Some(true);
             }
@@ -444,6 +511,7 @@ impl Engine {
                     }
                     self.last = LastTransform::None;
                     self.reverted_circumflex = Some(key);
+                    self.explicit_revert = true;
                     self.push_normal(key, caps);
                     return Some(true);
                 }
@@ -535,6 +603,7 @@ impl Engine {
                         }
                     }
                     self.last = LastTransform::None;
+                    self.explicit_revert = true;
                     self.push_normal('w', caps);
                     return Some(true);
                 }
@@ -543,12 +612,14 @@ impl Engine {
                         unit.diacritic = Diacritic::None;
                     }
                     self.last = LastTransform::None;
+                    self.explicit_revert = true;
                     self.push_normal('w', caps);
                     return Some(true);
                 }
                 LastTransform::WAsVowel => {
                     self.units.pop();
                     self.last = LastTransform::None;
+                    self.explicit_revert = true;
                     self.push_normal('w', caps);
                     return Some(true);
                 }
@@ -694,7 +765,10 @@ impl Engine {
     }
 
     fn try_mark(&mut self, key: char, tone: Tone) -> Option<bool> {
-        // Double-key revert: ss -> as, ff -> of... (f keeps both letters).
+        // Double-key revert: ss -> as, ff -> of. Every tone key behaves the
+        // same: the second press cancels the mark and stays as one literal
+        // letter. Whether the raw keys win at the boundary is decided by
+        // `restore_priority` (e.g. `off ` -> `off` when English wins).
         let prev_is_key =
             self.raw.len() >= 2 && self.raw[self.raw.len() - 2].eq_ignore_ascii_case(&key);
         if prev_is_key {
@@ -702,18 +776,14 @@ impl Engine {
                 if last_key == key {
                     self.tone = Tone::Ngang;
                     self.last = LastTransform::None;
+                    self.tone_mid_word = false;
+                    self.explicit_revert = true;
                     let caps = self
                         .raw
                         .last()
                         .map(|c| c.is_ascii_uppercase())
                         .unwrap_or(false);
-                    if key == 'f' {
-                        // Double-f preservation: keep both literal f's.
-                        self.push_normal('f', caps);
-                        self.push_normal('f', caps);
-                    } else {
-                        self.push_normal(key, caps);
-                    }
+                    self.push_normal(key, caps);
                     return Some(true);
                 }
             }
@@ -736,6 +806,8 @@ impl Engine {
         if self.tone != Tone::Ngang {
             self.tone = Tone::Ngang;
             self.last = LastTransform::None;
+            self.tone_mid_word = false;
+            self.explicit_revert = true;
             return Some(true);
         }
         if let Some(pos) = self
@@ -749,6 +821,7 @@ impl Engine {
             }
             self.units[pos].diacritic = Diacritic::None;
             self.last = LastTransform::None;
+            self.explicit_revert = true;
             return Some(true);
         }
         None
@@ -758,6 +831,7 @@ impl Engine {
         if self.last == LastTransform::WAsVowel {
             self.units.pop();
             self.last = LastTransform::None;
+            self.explicit_revert = true;
             self.push_normal('w', caps);
             return Some(true);
         }

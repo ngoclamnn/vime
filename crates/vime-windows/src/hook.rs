@@ -1,4 +1,4 @@
-//! Low-level keyboard hook and Unicode injection (Windows only).
+﻿//! Low-level keyboard hook and Unicode injection (Windows only).
 //!
 //! The hook is installed with `WH_KEYBOARD_LL`, which requires no elevated
 //! privileges for normal input. Every intercepted key is fed to the shared
@@ -6,23 +6,18 @@
 //! `SendInput`. Injected events carry `LLKHF_INJECTED` and are ignored, which
 //! prevents feedback loops.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{LazyLock, Mutex};
-
-mod debug;
 
 use vime_core::{Engine, EngineConfig, Step};
 use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, WPARAM};
-use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
-};
-use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, GetKeyboardState, SendInput, ToUnicodeEx, INPUT, INPUT_0,
-    INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_BACK, VK_CAPITAL, VK_CONTROL,
-    VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR,
-    VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_BACK, VK_CAPITAL,
+    VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LCONTROL, VK_LEFT, VK_LSHIFT,
+    VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB,
+    VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, SetWindowsHookExW,
@@ -33,21 +28,39 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static ALT_Z_DOWN: AtomicBool = AtomicBool::new(false);
 
+/// Selected toggle hotkey: 0 = Alt+Z, 1 = Ctrl + Left Shift.
+const HOTKEY_ALT_Z: u8 = 0;
+const HOTKEY_CTRL_SHIFT: u8 = 1;
+static TOGGLE_HOTKEY: AtomicU8 = AtomicU8::new(HOTKEY_ALT_Z);
+/// Set when a non-modifier key was pressed between Ctrl and Shift, which
+/// disqualifies the combination from toggling (e.g. Ctrl+Shift+A).
+static COMBO_DIRTY: AtomicBool = AtomicBool::new(false);
+
+/// Marker `dwExtraInfo` used by scripted keystrokes so the hook can process
+/// them during testing while still ignoring its own synthetic input.
+const TEST_MARKER: usize = 0x5649_4D45; // "VIME"
+
+/// Set `VIME_DEBUG_ACCEPT_INJECTED=1` to let synthetic input tagged with
+/// [`TEST_MARKER`] through (the hook normally ignores every injected event to
+/// avoid feedback loops). This writes nothing anywhere; it is purely a test
+/// gate.
+fn accept_injected() -> bool {
+    std::env::var_os("VIME_DEBUG_ACCEPT_INJECTED").is_some()
+}
+
 /// Re-export so the GUI can configure injection without depending on
 /// `vime-config` directly.
-pub use vime_config::InjectionMethod;
+pub use vime_config::ToggleHotkey;
 
 struct EngineState {
     engine: Engine,
     config: EngineConfig,
-    injection: InjectionMethod,
 }
 
 static STATE: LazyLock<Mutex<EngineState>> = LazyLock::new(|| {
     Mutex::new(EngineState {
         engine: Engine::new(EngineConfig::default()),
         config: EngineConfig::default(),
-        injection: InjectionMethod::Unicode,
     })
 });
 
@@ -75,10 +88,14 @@ impl VimeState {
         }
     }
 
-    pub fn set_injection(method: InjectionMethod) {
-        if let Ok(mut state) = STATE.lock() {
-            state.injection = method;
-        }
+    pub fn set_toggle_hotkey(hotkey: ToggleHotkey) {
+        TOGGLE_HOTKEY.store(
+            match hotkey {
+                ToggleHotkey::AltZ => HOTKEY_ALT_Z,
+                ToggleHotkey::CtrlShift => HOTKEY_CTRL_SHIFT,
+            },
+            Ordering::Relaxed,
+        );
     }
 }
 
@@ -98,8 +115,8 @@ pub fn set_config(config: EngineConfig) {
     VimeState::set_engine_config(config);
 }
 
-pub fn set_injection(method: InjectionMethod) {
-    VimeState::set_injection(method);
+pub fn set_toggle_hotkey(hotkey: ToggleHotkey) {
+    VimeState::set_toggle_hotkey(hotkey);
 }
 
 /// Install the hook and run the Windows message loop until the process exits.
@@ -115,11 +132,8 @@ pub fn run() {
                 "vime-windows: SetWindowsHookExW failed with error {}",
                 GetLastError()
             );
-            debug::log(format_args!("hook install failed: {}", GetLastError()));
             return;
         }
-
-        debug::log(format_args!("hook installed on thread"));
 
         let mut msg = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
@@ -136,9 +150,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
     }
 
     let info = &*(lparam as *const KBDLLHOOKSTRUCT);
-    if info.flags & LLKHF_INJECTED != 0
-        && !(debug::accept_injected() && info.dwExtraInfo == debug::TEST_MARKER)
-    {
+    if info.flags & LLKHF_INJECTED != 0 && !(accept_injected() && info.dwExtraInfo == TEST_MARKER) {
         return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam);
     }
 
@@ -147,29 +159,44 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
     let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
     let vk = info.vkCode as u16;
 
-    // Alt+Z toggles VI/EN. Track key state to avoid auto-repeat.
-    if is_up && vk == 'Z' as u16 {
-        ALT_Z_DOWN.store(false, Ordering::Relaxed);
-    }
-    if is_down && vk == 'Z' as u16 && alt_down() && !ctrl_down() {
-        let first_press = !ALT_Z_DOWN.swap(true, Ordering::Relaxed);
-        if first_press {
-            let next = !ENABLED.load(Ordering::Relaxed);
-            VimeState::set_enabled(next);
+    // Toggle VI/EN with the configured hotkey. Track key state to avoid
+    // auto-repeat.
+    match TOGGLE_HOTKEY.load(Ordering::Relaxed) {
+        HOTKEY_CTRL_SHIFT => {
+            if is_down && !is_modifier(vk as u32) {
+                // Any ordinary key inside the combination disqualifies it
+                // (Ctrl+Shift+A, Ctrl+Shift+Left, ...).
+                COMBO_DIRTY.store(true, Ordering::Relaxed);
+            }
+            if is_up
+                && (vk == VK_LSHIFT as u16 && ctrl_down() || vk == VK_LCONTROL as u16 && shift_down())
+                && !COMBO_DIRTY.load(Ordering::Relaxed)
+            {
+                let next = !ENABLED.load(Ordering::Relaxed);
+                VimeState::set_enabled(next);
+            }
+            if !ctrl_down() && !shift_down() {
+                COMBO_DIRTY.store(false, Ordering::Relaxed);
+            }
         }
-        return 1;
+        _ => {
+            // Alt+Z.
+            if is_up && vk == 'Z' as u16 {
+                ALT_Z_DOWN.store(false, Ordering::Relaxed);
+            }
+            if is_down && vk == 'Z' as u16 && alt_down() && !ctrl_down() {
+                let first_press = !ALT_Z_DOWN.swap(true, Ordering::Relaxed);
+                if first_press {
+                    let next = !ENABLED.load(Ordering::Relaxed);
+                    VimeState::set_enabled(next);
+                }
+                return 1;
+            }
+        }
     }
 
     // Never interfere with shortcuts or our own settings window.
     if ctrl_down() || win_down() || is_own_foreground() {
-        if is_down {
-            debug::log(format_args!(
-                "vk={vk} skipped: ctrl={} win={} own_fg={}",
-                ctrl_down(),
-                win_down(),
-                is_own_foreground()
-            ));
-        }
         if let Ok(mut state) = STATE.lock() {
             state.engine.cancel_word();
         }
@@ -203,7 +230,18 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                 // Let the original key through after the replacement.
                 return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam);
             }
-            VK_ESCAPE | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_DELETE
+            VK_ESCAPE => {
+                // First Esc undoes the word being typed (`việt` -> `vieett`);
+                // with no word in progress the step is a no-op and the key is
+                // given to the application as usual.
+                let step = with_engine(|e| e.undo_word());
+                if step.is_noop() {
+                    return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam);
+                }
+                apply_step(step);
+                return 1;
+            }
+            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_DELETE
             | VK_PRIOR | VK_NEXT => {
                 if let Ok(mut state) = STATE.lock() {
                     state.engine.cancel_word();
@@ -251,10 +289,6 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
 
         if c.is_ascii_alphabetic() {
             let step = with_engine(|e| e.type_char(c));
-            debug::log(format_args!(
-                "vk={vk} char='{c}' -> consumed={} backspace={} text='{}'",
-                step.consumed, step.backspace, step.text
-            ));
             if step.consumed {
                 apply_step(step);
                 return 1;
@@ -306,6 +340,15 @@ fn win_down() -> bool {
     unsafe { GetAsyncKeyState(VK_LWIN as i32) < 0 || GetAsyncKeyState(VK_RWIN as i32) < 0 }
 }
 
+/// True for the virtual keys that may appear inside the Ctrl+Shift toggle
+/// combination without disqualifying it.
+fn is_modifier(vk: u32) -> bool {
+    matches!(
+        vk,
+        0x10 | 0x11 | 0x12 | 0x5B | 0x5C | 0xA0..=0xA5
+    )
+}
+
 /// Avoid transforming text inside Vime's own settings window.
 fn is_own_foreground() -> bool {
     unsafe {
@@ -319,20 +362,13 @@ fn is_own_foreground() -> bool {
     }
 }
 
-/// Apply an engine step with the configured injection method.
+/// Apply an engine step by sending `KEYEVENTF_UNICODE` text.
 fn apply_step(step: Step) {
     if step.backspace > 0 {
         send_backspaces(step.backspace);
     }
     if !step.text.is_empty() {
-        let method = STATE
-            .lock()
-            .map(|s| s.injection)
-            .unwrap_or(InjectionMethod::Unicode);
-        match method {
-            InjectionMethod::Unicode => send_unicode(&step.text),
-            InjectionMethod::Clipboard => send_clipboard(&step.text),
-        }
+        send_unicode(&step.text);
     }
 }
 
@@ -385,100 +421,7 @@ fn send(inputs: &[INPUT]) {
             std::mem::size_of::<INPUT>() as i32,
         );
         if sent as usize != inputs.len() {
-            debug::log(format_args!(
-                "SendInput sent {sent}/{} last_error={}",
-                inputs.len(),
-                GetLastError()
-            ));
+            eprintln!("vime-windows: SendInput sent {sent}/{}", inputs.len());
         }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Clipboard fallback
-// ---------------------------------------------------------------------------
-
-/// Paste `text`, then restore the previous clipboard contents.
-///
-/// This is slower than Unicode injection and briefly owns the clipboard, so it
-/// is only used for applications that ignore `KEYEVENTF_UNICODE`.
-fn send_clipboard(text: &str) {
-    let previous = read_clipboard();
-    if !write_clipboard(text) {
-        // Fall back to Unicode if the clipboard cannot be opened.
-        send_unicode(text);
-        return;
-    }
-
-    // Ctrl+V
-    let inputs = [
-        key_input(VK_CONTROL as u16, 0),
-        key_input('V' as u16, 0),
-        key_input('V' as u16, KEYEVENTF_KEYUP),
-        key_input(VK_CONTROL as u16, KEYEVENTF_KEYUP),
-    ];
-    send(&inputs);
-
-    // Give the target application time to consume the paste before restoring.
-    std::thread::sleep(std::time::Duration::from_millis(80));
-    if let Some(prev) = previous {
-        let _ = write_clipboard(&prev);
-    }
-}
-
-fn read_clipboard() -> Option<String> {
-    unsafe {
-        if OpenClipboard(std::ptr::null_mut()) == 0 {
-            return None;
-        }
-        let handle = GetClipboardData(13); // CF_UNICODETEXT
-        if handle.is_null() {
-            CloseClipboard();
-            return None;
-        }
-        let ptr = GlobalLock(handle);
-        if ptr.is_null() {
-            CloseClipboard();
-            return None;
-        }
-        let mut len = 0usize;
-        let wide = ptr as *const u16;
-        while *wide.add(len) != 0 {
-            len += 1;
-        }
-        let slice = std::slice::from_raw_parts(wide, len);
-        let text = String::from_utf16(slice).ok();
-        GlobalUnlock(handle);
-        CloseClipboard();
-        text
-    }
-}
-
-fn write_clipboard(text: &str) -> bool {
-    unsafe {
-        if OpenClipboard(std::ptr::null_mut()) == 0 {
-            return false;
-        }
-        let _ = EmptyClipboard();
-        let utf16: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-        let bytes = utf16.len() * std::mem::size_of::<u16>();
-        let handle = GlobalAlloc(GMEM_MOVEABLE, bytes);
-        if handle.is_null() {
-            CloseClipboard();
-            return false;
-        }
-        let ptr = GlobalLock(handle);
-        if ptr.is_null() {
-            CloseClipboard();
-            return false;
-        }
-        std::ptr::copy_nonoverlapping(utf16.as_ptr(), ptr as *mut u16, utf16.len());
-        GlobalUnlock(handle);
-        if SetClipboardData(13, handle).is_null() {
-            CloseClipboard();
-            return false;
-        }
-        CloseClipboard();
-        true
     }
 }

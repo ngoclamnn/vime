@@ -1,7 +1,10 @@
 //! Embedded English / Vietnamese word lists used by English auto-restore.
 //!
-//! The data files are derived from the GoNhanh project (BSD-3-Clause); see
-//! `THIRD_PARTY_NOTICES.md` in the repository root.
+//! The English list is derived from the SCOWL word lists (levels 10–40) plus a
+//! small supplement of modern slang; the Vietnamese list is compiled from the
+//! word list in `crates/vime-core/data-src/`. See `THIRD_PARTY_NOTICES.md` in
+//! the repository root and `crates/vime-core/data-src/generate.mjs`, which
+//! regenerates both files.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;

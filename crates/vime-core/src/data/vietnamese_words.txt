@@ -1,13 +1,11 @@
-6711
+6641
 a
-ABC
 ai
 am
 an
 ang
 anh
 ao
-ASCII
 au
 ba
 bai
@@ -15,7 +13,6 @@ ban
 bang
 banh
 bao
-basoi
 bay
 be
 bem
@@ -43,8 +40,6 @@ bo
 bom
 bon
 bong
-boong
-boóng
 bu
 bua
 bung
@@ -402,7 +397,6 @@ choáng
 choãi
 choèn
 choé
-choòng
 choăn
 choạc
 choạng
@@ -701,8 +695,6 @@ coi
 com
 con
 cong
-coong
-coóc
 cu
 cua
 cui
@@ -994,7 +986,6 @@ duy
 duyên
 duyệt
 duềnh
-duệ
 duốc
 duỗi
 dà
@@ -1191,7 +1182,6 @@ dực
 dựng
 e
 em
-email
 en
 eng
 eo
@@ -1240,7 +1230,6 @@ giang
 gianh
 giao
 gieo
-GIF
 gio
 gioi
 gion
@@ -1388,8 +1377,6 @@ go
 gom
 gon
 goá
-goòng
-gram
 gu
 guốc
 guồi
@@ -1529,7 +1516,6 @@ gụt
 gừ
 gừng
 gửi
-gỵa
 ha
 hai
 ham
@@ -1539,7 +1525,6 @@ hanh
 hao
 hau
 hay
-HCM
 he
 hem
 hen
@@ -1563,7 +1548,6 @@ hiểu
 hiện
 hiệp
 hiệu
-HK
 ho
 hoa
 hoan
@@ -1608,7 +1592,6 @@ hoặc
 hoẹ
 hoẹt
 hoẻn
-HTML
 hu
 hua
 hum
@@ -1630,7 +1613,6 @@ huých
 huýt
 huơ
 huấn
-Huế
 huếch
 huề
 huệ
@@ -1638,7 +1620,6 @@ huống
 huỳnh
 huỵch
 huỷ
-hy
 hà
 hài
 hàm
@@ -1721,7 +1702,6 @@ hút
 húy
 hăm
 hăng
-HĐND
 hĩm
 hĩnh
 hũ
@@ -1882,10 +1862,7 @@ i
 im
 in
 inh
-internet
-intranet
 iu
-JPEG
 ka
 ke
 kem
@@ -2208,8 +2185,6 @@ kịp
 kịt
 kỳ
 kỵ
-kỷ
-kỹ
 la
 lai
 lam
@@ -2224,7 +2199,6 @@ lem
 len
 leng
 leo
-LHQ
 li
 lia
 lim
@@ -2264,7 +2238,6 @@ loi
 lom
 lon
 long
-loong
 loà
 loài
 loàn
@@ -2486,7 +2459,6 @@ lập
 lật
 lậu
 lắc
-Lắk
 lắm
 lắng
 lắp
@@ -2628,7 +2600,6 @@ lựa
 lực
 lựng
 lựu
-lỵ
 ma
 mai
 man
@@ -2665,7 +2636,6 @@ moi
 mom
 mon
 mong
-moóc
 mu
 mua
 mui
@@ -2786,7 +2756,6 @@ mơn
 mưa
 mưu
 mươi
-mương
 mướn
 mướp
 mướt
@@ -2902,7 +2871,6 @@ mờm
 mở
 mởn
 mỡ
-mợ
 mụ
 mục
 mụi
@@ -2919,10 +2887,8 @@ mứt
 mứu
 mừng
 mửa
-mự
 mựa
 mực
-mỹ
 na
 nai
 nam
@@ -3041,11 +3007,9 @@ ngu
 nguy
 nguyên
 nguyền
-Nguyễn
 nguyện
 nguyệt
 nguýt
-Nguơn
 nguẩy
 nguồi
 nguồn
@@ -3593,7 +3557,6 @@ nít
 níu
 nò
 nòi
-nòng
 nó
 nóc
 nói
@@ -3674,7 +3637,6 @@ nắp
 nằm
 nằn
 nằng
-Nẵng
 nặc
 nặn
 nặng
@@ -3784,14 +3746,11 @@ oặt
 oẹ
 oẻ
 pa
-palăng
 pan
 pao
-PDF
 pe
 pha
 phai
-Phan
 phang
 phanh
 phao
@@ -3975,7 +3934,6 @@ phựt
 pi
 pin
 ping
-PNG
 pom
 pu
 pác
@@ -3998,6 +3956,7 @@ queo
 quoàng
 quoạng
 quoắt
+quuyết
 quy
 quyên
 quyến
@@ -4106,7 +4065,6 @@ quốc
 quớ
 quờ
 quở
-quởn
 quỳ
 quỳnh
 quỵ
@@ -4117,7 +4075,6 @@ quỹ
 ra
 rai
 ram
-RAM
 ran
 rang
 ranh
@@ -4331,7 +4288,6 @@ rệu
 rỉ
 rỉa
 rỉnh
-rịa
 rịch
 rịn
 rịt
@@ -4429,13 +4385,11 @@ soa
 soi
 son
 song
-soong
 soà
 soài
 soái
 soán
 soát
-soóc
 soạn
 soạng
 soạt
@@ -4679,9 +4633,7 @@ tang
 tanh
 tao
 tay
-TCVN
 te
-Telex
 tem
 ten
 teng
@@ -5000,7 +4952,6 @@ tim
 tin
 tinh
 tiu
-tivi
 tiêm
 tiên
 tiêng
@@ -5034,8 +4985,6 @@ toi
 tom
 ton
 tong
-toong
-tout
 toà
 toài
 toàn
@@ -5050,16 +4999,13 @@ toè
 toèn
 toé
 toét
-toòng
 toạ
 toạc
 toại
 toả
-toản
 toẹt
 toẻ
 toẽ
-Tp
 tra
 trai
 tram
@@ -5343,8 +5289,6 @@ tuột
 tuỳ
 tuỵ
 tuỷ
-TV
-TW
 ty
 tà
 tài
@@ -5604,15 +5548,10 @@ tửu
 tự
 tựa
 tựu
-tỵ
-tỷ
 u
-UBND
 um
 un
 ung
-Unicode
-URL
 uy
 uyên
 uyển
@@ -5631,7 +5570,6 @@ uở
 uỳnh
 uỵch
 uỷ
-v
 va
 vai
 van
@@ -5644,8 +5582,6 @@ ven
 veo
 vi
 vinh
-VIQR
-VISCII
 viêm
 viên
 viếng
@@ -5656,8 +5592,6 @@ viễn
 việc
 viện
 việt
-VN
-VNI
 vo
 voan
 voi
@@ -5881,7 +5815,6 @@ vững
 vựa
 vực
 vựng
-web
 xa
 xam
 xan
@@ -5919,7 +5852,6 @@ xoi
 xom
 xon
 xong
-xoong
 xoà
 xoài
 xoàm
@@ -6379,7 +6311,6 @@ yểu
 đô
 đôi
 đôm
-đôn
 đông
 đõ
 đù
@@ -6450,7 +6381,6 @@ yểu
 đậu
 đậy
 đắc
-Đắk
 đắm
 đắn
 đắng

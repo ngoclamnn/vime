@@ -1,8 +1,8 @@
 //! Valid Vietnamese vowel combinations and tone placement.
 //!
-//! This module implements the consolidated IME matrix from the Vietnamese
-//! language-system reference (43 diphthongs/triphthongs), including the
-//! context-sensitive `ua` rules and old/new tone placement.
+//! This module implements the consolidated IME vowel matrix (43
+//! diphthongs/triphthongs), including the context-sensitive `ua` rules and
+//! old/new tone placement.
 
 use crate::buffer::{Diacritic, Tone, Unit};
 

@@ -46,12 +46,10 @@ pub fn apply_window_icon() -> bool {
 
         let hwnd = FOUND.load(Ordering::Relaxed) as HWND;
         if hwnd.is_null() {
-            trace("no visible window found");
             return false;
         }
 
         let Ok(exe) = std::env::current_exe() else {
-            trace("could not resolve the executable path");
             return false;
         };
         let exe: Vec<u16> = exe
@@ -63,11 +61,6 @@ pub fn apply_window_icon() -> bool {
         let mut big = std::ptr::null_mut();
         let mut small = std::ptr::null_mut();
         let count = ExtractIconExW(exe.as_ptr(), 0, &mut big, &mut small, 1);
-        trace(&format!(
-            "hwnd={hwnd:?} extracted={count} big={} small={}",
-            !big.is_null(),
-            !small.is_null()
-        ));
         if count == 0 {
             return false;
         }
@@ -79,24 +72,5 @@ pub fn apply_window_icon() -> bool {
             SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, small as LPARAM);
         }
         true
-    }
-}
-
-fn trace(message: &str) {
-    if std::env::var_os("VIME_DEBUG_LOG").is_none() {
-        return;
-    }
-    let path = std::env::var("VIME_DEBUG_LOG")
-        .ok()
-        .filter(|value| !value.is_empty() && value != "1")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("vime-icon.log"));
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        use std::io::Write;
-        let _ = writeln!(file, "{message}");
     }
 }

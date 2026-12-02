@@ -15,15 +15,25 @@ mod autostart;
 mod hook;
 #[cfg(windows)]
 mod icon;
+#[cfg(windows)]
+mod single_instance;
 
 #[cfg(windows)]
 pub use autostart::set_autostart;
 #[cfg(windows)]
-pub use hook::{
-    disable, enable, is_enabled, run, set_config, set_injection, InjectionMethod, VimeState,
-};
+pub use hook::{disable, enable, is_enabled, run, set_config, set_toggle_hotkey, ToggleHotkey, VimeState};
 #[cfg(windows)]
 pub use icon::apply_window_icon;
+#[cfg(windows)]
+pub use single_instance::{
+    ensure_single_instance, signal_already_running, take_activation_request,
+};
+
+/// No-op on other platforms; keeps the GUI platform-independent.
+#[cfg(not(windows))]
+pub fn ensure_single_instance() -> bool {
+    true
+}
 
 /// No-op on other platforms; keeps the GUI platform-independent.
 #[cfg(not(windows))]

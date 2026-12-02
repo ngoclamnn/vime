@@ -22,9 +22,11 @@ function New-RoundedRectPath([single]$x, [single]$y, [single]$w, [single]$h, [si
     return $p
 }
 
-# Draw one icon at the given size. `enabled` picks the VI (indigo) or EN (slate)
-# palette. Rendering is supersampled 4x for smooth edges.
-function New-Icon([int]$size, [bool]$enabled) {
+# Draw one icon at the given size. `style` picks the palette:
+# 'app' is the flat indigo V badge used for the app icon and the VI tray state,
+# 'app-off' is the same badge in slate gray for the EN tray state.
+# Rendering is supersampled 4x for smooth edges.
+function New-Icon([int]$size, [string]$style) {
     $scale = [Math]::Max($size * 4, 128)
     $bmp = New-Object System.Drawing.Bitmap($scale, $scale, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -32,55 +34,28 @@ function New-Icon([int]$size, [bool]$enabled) {
     $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
     $g.Clear([System.Drawing.Color]::Transparent)
 
-    $top = if ($enabled) { [System.Drawing.Color]::FromArgb(255, 99, 102, 241) } else { [System.Drawing.Color]::FromArgb(255, 148, 163, 184) }
-    $bottom = if ($enabled) { [System.Drawing.Color]::FromArgb(255, 37, 99, 235) } else { [System.Drawing.Color]::FromArgb(255, 100, 116, 139) }
+    $bg = if ($style -eq 'app-off') { [System.Drawing.Color]::FromArgb(255, 148, 163, 184) }
+          else { [System.Drawing.Color]::FromArgb(255, 79, 70, 229) }
 
-    $rect = New-Object System.Drawing.Rectangle(0, 0, $scale, $scale)
-    $shape = New-RoundedRectPath 0 0 $scale $scale ($scale * 0.22)
-    $brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, $top, $bottom, 90)
+    # Flat badge, no gradient or sheen: the cleanest read at tray sizes.
+    $shape = New-RoundedRectPath 0 0 $scale $scale ($scale * 0.27)
+    $brush = New-Object System.Drawing.SolidBrush($bg)
     $g.FillPath($brush, $shape)
 
-    # Subtle top sheen so the badge does not look flat-dead at large sizes.
-    $sheenRect = New-Object System.Drawing.Rectangle(0, 0, $scale, [int]($scale * 0.55))
-    $sheen = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
-        $sheenRect,
-        [System.Drawing.Color]::FromArgb(60, 255, 255, 255),
-        [System.Drawing.Color]::FromArgb(0, 255, 255, 255),
-        90)
-    $g.SetClip($shape)
-    $g.FillRectangle($sheen, $sheenRect)
-    $g.ResetClip()
-
-    # Tone mark (tilde) above the V: a Vietnamese signature, only when it can
-    # actually be resolved.
-    if ($size -ge 32) {
-        $tilde = New-Object System.Drawing.Drawing2D.GraphicsPath
-        $tilde.AddBezier(
-            [single]($scale * 0.380), [single]($scale * 0.235),
-            [single]($scale * 0.445), [single]($scale * 0.160),
-            [single]($scale * 0.555), [single]($scale * 0.310),
-            [single]($scale * 0.620), [single]($scale * 0.235))
-        $tildeColor = if ($enabled) { [System.Drawing.Color]::FromArgb(255, 251, 191, 36) } else { [System.Drawing.Color]::FromArgb(255, 226, 232, 240) }
-        $tildePen = New-Object System.Drawing.Pen($tildeColor, [single]($scale * 0.050))
-        $tildePen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
-        $tildePen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-        $g.DrawPath($tildePen, $tilde)
-        $tildePen.Dispose(); $tilde.Dispose()
-    }
-
-    # Bold geometric V.
-    $vPen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, [single]($scale * 0.135))
+    # Bold geometric letter filling most of the badge: always a V.
+    $vPen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, [single]($scale * 0.155))
     $vPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
     $vPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
     $vPen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
     $points = @(
-        (New-Object System.Drawing.PointF([single]($scale * 0.300), [single]($scale * 0.330))),
-        (New-Object System.Drawing.PointF([single]($scale * 0.500), [single]($scale * 0.700))),
-        (New-Object System.Drawing.PointF([single]($scale * 0.700), [single]($scale * 0.330)))
+        (New-Object System.Drawing.PointF([single]($scale * 0.280), [single]($scale * 0.310))),
+        (New-Object System.Drawing.PointF([single]($scale * 0.500), [single]($scale * 0.720))),
+        (New-Object System.Drawing.PointF([single]($scale * 0.720), [single]($scale * 0.310)))
     )
     $g.DrawLines($vPen, $points)
+    $vPen.Dispose()
 
-    $vPen.Dispose(); $brush.Dispose(); $shape.Dispose(); $sheen.Dispose(); $g.Dispose()
+    $brush.Dispose(); $shape.Dispose(); $g.Dispose()
 
     if ($scale -eq $size) { return $bmp }
 
@@ -179,7 +154,7 @@ function Save-Rgba([System.Drawing.Bitmap]$bmp, [string]$path) {
 $icoSizes = 16, 20, 24, 32, 48, 64, 128, 256
 $items = @()
 foreach ($s in $icoSizes) {
-    $bmp = New-Icon $s $true
+    $bmp = New-Icon $s 'app'
     $payload = Get-DibBytes $bmp
     $items += @{ Size = $s; Bytes = $payload }
     if ($s -eq 256) { $bmp.Save((Join-Path $outDir 'vime-icon.png'), [System.Drawing.Imaging.ImageFormat]::Png) }
@@ -187,11 +162,11 @@ foreach ($s in $icoSizes) {
 }
 Write-Ico (Join-Path $outDir 'vime.ico') $items
 
-$tray = New-Icon 32 $true
+$tray = New-Icon 32 'app'
 Save-Rgba $tray (Join-Path $outDir 'tray-vi.rgba')
 $tray.Dispose()
 
-$trayOff = New-Icon 32 $false
+$trayOff = New-Icon 32 'app-off'
 Save-Rgba $trayOff (Join-Path $outDir 'tray-en.rgba')
 $trayOff.Dispose()
 

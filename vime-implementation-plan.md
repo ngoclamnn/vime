@@ -9,7 +9,7 @@
 
 ### Core Feature Scope
 - **Input Method**: Telex (with flexible modifier ordering, `w` → `ư`, double-key revert, `z` tone removal).
-- **Vietnamese Linguistics & Phonology** (based on `gonhanh.org` Vietnamese Language System spec):
+- **Vietnamese Linguistics & Phonology**:
   - Full 43 valid vowel combination matrix (29 diphthongs + 14 triphthongs).
   - Phonotactic & orthographic validation (`c/k/q`, `g/gh`, `ng/ngh`, final stop consonant tone restrictions `-p/-t/-c/-ch` only with sắc/nặng, vowel + final restrictions).
   - **Old vs. New Tone Placement** (`hòa/hoà`, `hòe/hoè`, `thúy/thuý`, context-aware `ua` / `qu` / `gi`).

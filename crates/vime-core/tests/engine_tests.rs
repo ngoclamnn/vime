@@ -47,6 +47,12 @@ impl Screen {
         self.apply(step);
         self
     }
+
+    fn escape(&mut self) -> &mut Self {
+        let step = self.engine.undo_word();
+        self.apply(step);
+        self
+    }
 }
 
 fn typer(input: &str) -> String {
@@ -58,6 +64,14 @@ fn typer(input: &str) -> String {
 fn typer_old(input: &str) -> String {
     let mut cfg = EngineConfig::default();
     cfg.modern_tone = false;
+    let mut s = Screen::new(cfg);
+    s.type_str(input);
+    s.text
+}
+
+fn typer_restore_priority(input: &str) -> String {
+    let mut cfg = EngineConfig::default();
+    cfg.restore_priority = true;
     let mut s = Screen::new(cfg);
     s.type_str(input);
     s.text
@@ -147,12 +161,95 @@ fn double_key_revert() {
     assert_eq!(typer("aaa"), "aa");
     assert_eq!(typer("aaaa"), "aaa");
     assert_eq!(typer("ass"), "as");
-    assert_eq!(typer("off"), "off");
-    assert_eq!(typer("offline"), "offline");
+    // The double f collapses to a single literal f, like every other tone
+    // key; `off` is restored at the boundary (see the boundary tests).
+    assert_eq!(typer("off"), "of");
+    assert_eq!(typer("offline"), "ofline");
     assert_eq!(typer("dod"), "đo");
     assert_eq!(typer("dodd"), "dod");
     assert_eq!(typer("aww"), "aw");
     assert_eq!(typer("ww"), "w");
+}
+
+#[test]
+fn escape_restores_the_raw_keys() {
+    // The first Esc undoes the whole word back to its raw keystrokes.
+    let mut s = Screen::new(EngineConfig::default());
+    s.type_str("vieejt");
+    assert_eq!(s.text, "việt");
+    s.escape();
+    assert_eq!(s.text, "vieejt");
+    // The word is finished: what follows starts a fresh word.
+    s.type_str(" tooi");
+    assert_eq!(s.text, "vieejt tôi");
+}
+
+#[test]
+fn escape_is_a_noop_without_transformations() {
+    // A plain English word renders exactly as typed, so Esc has nothing to
+    // undo and the platform may hand the key to the application.
+    let mut s = Screen::new(EngineConfig::default());
+    s.type_str("hello");
+    s.escape();
+    assert_eq!(s.text, "hello");
+}
+
+#[test]
+fn escape_undo_works_for_tone_only_and_macros() {
+    // Tone-only words are undone as well.
+    let mut s = Screen::new(EngineConfig::default());
+    s.type_str("caf");
+    assert_eq!(s.text, "cà");
+    s.escape();
+    assert_eq!(s.text, "caf");
+
+    // So are multi-transform words.
+    let mut s = Screen::new(EngineConfig::default());
+    s.type_str("dduwowcj");
+    assert_eq!(s.text, "được");
+    s.escape();
+    assert_eq!(s.text, "dduwowcj");
+}
+
+#[test]
+fn explicit_revert_survives_the_boundary() {
+    // A double key cancels the mark; the correction wins when it forms a word.
+    assert_eq!(typer("hiss "), "his ");
+    assert_eq!(typer("ass "), "as ");
+    assert_eq!(typer("dodd "), "dod ");
+    assert_eq!(typer("aww "), "aw ");
+    assert_eq!(typer("aaa "), "aa ");
+
+    // The double f collapses too: pressing f again to remove the huyền keeps
+    // a single literal f (`of`), and a third f types the literal pair (`off`).
+    assert_eq!(typer("off "), "of ");
+    assert_eq!(typer("offf "), "off ");
+
+    // Doubled-letter English words still restore when the correction alone
+    // would not be a word.
+    assert_eq!(typer("miss "), "miss ");
+    assert_eq!(typer("less "), "less ");
+    assert_eq!(typer("offline "), "offline ");
+    assert_eq!(typer("coffee "), "coffee ");
+}
+
+#[test]
+fn restore_priority_returns_raw_english_at_the_boundary() {
+    // With restore priority, raw keys that form an English word beat the
+    // double-tap correction: `hiss` stays `hiss`.
+    assert_eq!(typer_restore_priority("hiss "), "hiss ");
+    assert_eq!(typer_restore_priority("ass "), "ass ");
+    assert_eq!(typer_restore_priority("miss "), "miss ");
+    assert_eq!(typer_restore_priority("off "), "off ");
+
+    // Corrections on Vietnamese words are untouched (`bán` + `s` -> `bans`).
+    assert_eq!(typer_restore_priority("banss "), "bans ");
+    assert_eq!(typer_restore_priority("dodd "), "dod ");
+    assert_eq!(typer_restore_priority("aww "), "aw ");
+    assert_eq!(typer_restore_priority("aaa "), "aa ");
+
+    // The default config keeps the current undo-priority behaviour.
+    assert_eq!(typer("hiss "), "his ");
 }
 
 #[test]
@@ -218,6 +315,39 @@ fn backspace_across_diacritic_and_tone() {
 }
 
 // ---------------------------------------------------------------------------
+// Buffer limit
+// ---------------------------------------------------------------------------
+
+#[test]
+fn long_runs_stop_being_a_word() {
+    use vime_core::constants::MAX_WORD_CHARS;
+
+    let mut engine = Engine::new(EngineConfig::default());
+
+    // Every letter is inserted literally, one at a time, until the buffer is
+    // full. (The engine reports the letter in `text` and the platform passes
+    // the key through, so nothing is duplicated.)
+    for _ in 0..MAX_WORD_CHARS {
+        let step = engine.type_char('b');
+        assert!(!step.consumed);
+        assert_eq!(step.text, "b");
+    }
+    assert!(engine.has_content());
+
+    // One key past the limit: the word is abandoned, the text already on screen
+    // stays, and the key goes straight to the application.
+    let step = engine.type_char('b');
+    assert!(!step.consumed);
+    assert!(step.is_noop());
+    assert!(!engine.has_content());
+
+    // The next key starts a fresh word.
+    let step = engine.type_char('a');
+    assert_eq!(step.text, "a");
+    assert!(engine.has_content());
+}
+
+// ---------------------------------------------------------------------------
 // English auto-restore at word boundaries
 // ---------------------------------------------------------------------------
 
@@ -225,12 +355,39 @@ fn backspace_across_diacritic_and_tone() {
 fn english_is_restored_on_boundary() {
     for word in [
         "text", "expect", "water", "window", "their", "pair", "raw", "fix", "risk", "disk",
-        "looks", "things", "of", "if", "see", "off", "offline", "search", "you", "user", "metric",
-        "claus", "coffee",
+        "looks", "things", "of", "if", "see", "offline", "search", "you", "user", "metric",
+        "claus", "coffee", "there", "here", "mere",
     ] {
         let out = typer(&format!("{word} "));
         assert_eq!(out, format!("{word} "), "word {word:?} was not restored");
     }
+}
+
+#[test]
+fn unknown_english_words_are_restored_too() {
+    // None of these are in the embedded English dictionary. Validation alone
+    // decides that the rendering is not a Vietnamese syllable, so the raw keys
+    // win (`texted` -> `tẽted` would otherwise stay on screen).
+    assert_eq!(typer("extras "), "extras ");
+    assert_eq!(typer("texted "), "texted ");
+    assert_eq!(typer("serde "), "serde ");
+    assert_eq!(typer("wayland "), "wayland ");
+    assert_eq!(typer("worktrees "), "worktrees ");
+    assert_eq!(typer("serializer "), "serializer ");
+}
+
+#[test]
+fn tone_key_in_the_middle_is_english() {
+    // `there` / `here`: the `r` key is followed by a vowel, so it was an
+    // English letter, not a tone mark.
+    assert_eq!(typer("there "), "there ");
+    assert_eq!(typer("here "), "here ");
+
+    // The `r` of `theer` is the final key: a real tone mark.
+    assert_eq!(typer("theer "), "thể ");
+
+    // Vietnamese alternative ordering is still a Vietnamese word.
+    assert_eq!(typer("masi "), "mái ");
 }
 
 #[test]
@@ -243,6 +400,18 @@ fn clear_vietnamese_is_not_restored() {
     assert_eq!(typer("lawks "), "lắk ");
     assert_eq!(typer("buks "), "búk ");
     assert_eq!(typer("vieejt "), "việt ");
+}
+
+#[test]
+fn trailing_w_modifier_is_not_restored() {
+    // `w` as the last key still forms a Vietnamese word; auto-restore must not
+    // undo it when the word boundary arrives.
+    assert_eq!(typer("chuaw "), "chưa ");
+    assert_eq!(typer("chuw "), "chư ");
+    assert_eq!(typer("muaw "), "mưa ");
+    assert_eq!(typer("thuaw "), "thưa ");
+    assert_eq!(typer("xuaw "), "xưa ");
+    assert_eq!(typer("nguaw "), "ngưa ");
 }
 
 #[test]

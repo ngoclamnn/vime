@@ -8,7 +8,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use slint::{CloseRequestResponse, ModelRc, VecModel};
-use vime_config::{InjectionMethod, MacroEntry, Settings, ToneStyle};
+use vime_config::{MacroEntry, Settings, ToggleHotkey, ToneStyle};
 use vime_core::{Engine, EngineConfig, Step};
 
 #[cfg(windows)]
@@ -17,6 +17,18 @@ mod tray;
 slint::include_modules!();
 
 fn main() -> Result<(), slint::PlatformError> {
+    // Only one Vime at a time: the hook, the tray and the settings window
+    // belong to the first instance. A second launch tells the running one to
+    // show its settings window and exits quietly.
+    #[cfg(windows)]
+    if !vime_windows::ensure_single_instance() {
+        // Started from the login entry the popup would be noise, not signal.
+        if !std::env::args().any(|arg| arg == "--minimized") {
+            vime_windows::signal_already_running();
+        }
+        return Ok(());
+    }
+
     let ui = AppWindow::new()?;
     let settings = Rc::new(RefCell::new(Settings::load_or_default()));
 
@@ -46,11 +58,12 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_toggle_enabled(move || {
             let Some(ui) = weak.upgrade() else { return };
             let enabled = ui.get_enabled();
+            let hotkey = settings.borrow().toggle_hotkey.label().to_string();
             settings.borrow_mut().enabled = enabled;
             #[cfg(windows)]
             {
                 vime_windows::VimeState::set_enabled(enabled);
-                crate::tray::update(enabled);
+                crate::tray::update(enabled, &hotkey);
             }
             persist(&ui, &settings.borrow());
         });
@@ -78,6 +91,18 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_auto_restore_changed(move |enabled| {
             let Some(ui) = weak.upgrade() else { return };
             settings.borrow_mut().auto_restore = enabled;
+            apply_backend(&settings.borrow());
+            refresh_preview(&ui, &settings.borrow());
+            persist(&ui, &settings.borrow());
+        });
+    }
+
+    {
+        let settings = settings.clone();
+        let weak = ui.as_weak();
+        ui.on_restore_priority_changed(move |enabled| {
+            let Some(ui) = weak.upgrade() else { return };
+            settings.borrow_mut().restore_priority = enabled;
             apply_backend(&settings.borrow());
             refresh_preview(&ui, &settings.borrow());
             persist(&ui, &settings.borrow());
@@ -116,23 +141,18 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let settings = settings.clone();
         let weak = ui.as_weak();
-        ui.on_injection_changed(move |method| {
+        ui.on_hotkey_changed(move |index| {
             let Some(ui) = weak.upgrade() else { return };
-            let method = if method == 1 {
-                InjectionMethod::Clipboard
+            let hotkey = if index == 0 {
+                ToggleHotkey::CtrlShift
             } else {
-                InjectionMethod::Unicode
+                ToggleHotkey::AltZ
             };
-            settings.borrow_mut().injection = method;
+            settings.borrow_mut().toggle_hotkey = hotkey;
             apply_backend(&settings.borrow());
+            #[cfg(windows)]
+            crate::tray::update(settings.borrow().enabled, hotkey.label());
             persist(&ui, &settings.borrow());
-        });
-    }
-
-    {
-        let settings = settings.clone();
-        ui.on_hotkey_changed(move |hotkey| {
-            settings.borrow_mut().toggle_hotkey = hotkey.to_string();
         });
     }
 
@@ -217,6 +237,26 @@ fn main() -> Result<(), slint::PlatformError> {
     #[cfg(windows)]
     tray::install(&ui, settings.clone());
 
+    #[cfg(windows)]
+    {
+        // A second launch pings us through a named event: bring the settings
+        // window up so the user sees that Vime is already running.
+        let weak = ui.as_weak();
+        let timer = Box::leak(Box::new(slint::Timer::default()));
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(200),
+            move || {
+                if vime_windows::take_activation_request() {
+                    if let Some(ui) = weak.upgrade() {
+                        let _ = ui.show();
+                        ensure_window_icon();
+                    }
+                }
+            },
+        );
+    }
+
     // Keep running in the tray when the window is closed: the close callback
     // only hides it, and the event loop must not quit with the last window.
     // Started from the login entry, Vime goes straight to the tray instead of
@@ -235,13 +275,13 @@ fn sync_ui(ui: &AppWindow, settings: &Settings) {
     ui.set_enabled(settings.enabled);
     ui.set_modern_tone(settings.tone_style == ToneStyle::Modern);
     ui.set_auto_restore(settings.auto_restore);
+    ui.set_restore_priority(settings.restore_priority);
     ui.set_macros_enabled(settings.macros_enabled);
     ui.set_autostart(settings.autostart);
-    ui.set_injection(match settings.injection {
-        InjectionMethod::Unicode => 0,
-        InjectionMethod::Clipboard => 1,
+    ui.set_hotkey(match settings.toggle_hotkey {
+        ToggleHotkey::CtrlShift => 0,
+        ToggleHotkey::AltZ => 1,
     });
-    ui.set_hotkey(settings.toggle_hotkey.clone().into());
     ui.set_try_input("".into());
     ui.set_try_output("".into());
     sync_macros(ui, settings);
@@ -271,10 +311,7 @@ fn apply_backend(settings: &Settings) {
     #[cfg(windows)]
     {
         vime_windows::set_config(settings.engine_config());
-        vime_windows::set_injection(match settings.injection {
-            InjectionMethod::Unicode => vime_windows::InjectionMethod::Unicode,
-            InjectionMethod::Clipboard => vime_windows::InjectionMethod::Clipboard,
-        });
+        vime_windows::set_toggle_hotkey(settings.toggle_hotkey);
     }
     #[cfg(not(windows))]
     {

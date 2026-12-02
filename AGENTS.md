@@ -10,9 +10,9 @@ Vime is a Vietnamese Telex input method: a Rust workspace with a platform-indepe
 
 ## Workspace boundaries
 
-- `crates/vime-core` — pure Telex engine, no I/O, only `serde`. Public API: `Engine::{type_char, boundary, backspace, render, cancel_word, rebuild}` and `EngineConfig`.
+- `crates/vime-core` — pure Telex engine, no I/O, only `serde`. Public API: `Engine::{type_char, boundary, backspace, render, cancel_word, undo_word, rebuild}` and `EngineConfig`.
 - `crates/vime-config` — `Settings` <-> TOML persistence. Loads `%APPDATA%\vime\config.toml` (Linux: `~/.config/vime/config.toml`); unknown keys ignored, malformed files renamed to `.toml.bak`, saves are temp-file + rename.
-- `crates/vime-windows` — `cfg(windows)`-only hook, `SendInput`/clipboard injection, tray icon, autostart. On other platforms it exposes no-ops so the workspace still builds.
+- `crates/vime-windows` — `cfg(windows)`-only hook, `SendInput` Unicode injection, tray icon, autostart. On other platforms it exposes no-ops so the workspace still builds.
 - `crates/vime-linux` — intentionally a stub (`IMPLEMENTED == false`, phase 5). Do not add IBus/Fcitx5 unless asked.
 - `crates/vime-gui` — Slint app; `ui/main.slint` is compiled by `build.rs`. On Windows the hook runs on a worker thread and Slint owns the main thread.
 
@@ -20,7 +20,16 @@ Vime is a Vietnamese Telex input method: a Rust workspace with a platform-indepe
 
 - Feed **only ASCII alphabetic** chars to `type_char`. For any other key: call `boundary()`, apply its `Step`, then insert the literal char yourself. `type_char(non-letter)` delegates to `boundary()` and does not include the key in `text`.
 - Apply a `Step` as: delete `backspace` chars before the caret, append `text`, and swallow the original key only when `consumed` is true.
-- `boundary()` is what flushes macro expansion and English auto-restore. `backspace()` replays from the raw key history, so diacritics are recomputed correctly.
+- `boundary()` is what flushes macro expansion and English auto-restore. The
+  restore decision is driven by `is_valid_word()` (the same gate that allows
+  transformations) before any dictionary heuristic: a rendering that is not a
+  valid syllable is always reverted to the raw keys.
+- `backspace()` replays from the raw key history, so diacritics are recomputed
+  correctly.
+- Cutoffs: the word buffer is capped at `MAX_WORD_CHARS` (32). Past the cap the
+  engine abandons the word (the screen keeps what is already rendered) and every
+  further key passes through literally, so long runs, key repeat and pastes are
+  never rewritten.
 - Defaults: modern tone, auto-restore on, macros on with built-ins from `engine.rs::default_shortcuts()`. `Settings::default()` derives its macro list from that function, so keep both in sync.
 
 ## Commands
@@ -28,7 +37,7 @@ Vime is a Vietnamese Telex input method: a Rust workspace with a platform-indepe
 ```bash
 cargo test --workspace
 cargo test -p vime-core --test engine_tests basic_words   # one test
-cargo test -p vime-core --test telex_corpus               # 30,336-row corpus
+cargo test -p vime-core --test telex_corpus               # 13,555-row corpus
 cargo run -p vime-gui
 cargo build --release -p vime-gui
 ```
@@ -36,18 +45,18 @@ cargo build --release -p vime-gui
 - Needs Rust >= 1.88 (resolved Slint 1.19/fontique). `Cargo.toml` says `slint = "1.8"`, but `Cargo.lock` resolves 1.19.1.
 - `.cargo/config.toml` sets `RUST_FONTCONFIG_DLOPEN=1`, so Linux builds need no fontconfig headers/pkg-config.
 - Behavior tests live in `crates/vime-core/tests/engine_tests.rs`; its `Screen` type simulates a real text field, so add engine behavior tests there.
-- `telex_corpus.rs` asserts exactly 30,336 entries and forces traditional tone (`modern_tone = false`) because the GoNhanh data uses `hòa`/`thúy`.
+- `telex_corpus.rs` asserts exactly 13,555 entries and forces traditional tone (`modern_tone = false`) because the generated corpus uses the `hòa`/`thúy` placement. The corpus, both dictionaries and the generator live in `crates/vime-core/data-src/` (`node crates/vime-core/data-src/generate.mjs` regenerates them; update the count in `telex_corpus.rs` afterwards).
 - The `--target x86_64-pc-windows-gnu` checks are for cross-compiling from Linux with mingw-w64. On Windows, build natively.
 - Icons are regenerated with `powershell -ExecutionPolicy Bypass -File crates/vime-gui/assets/generate-icons.ps1`; `build.rs` embeds `assets/vime.ico` on Windows only.
 
 ## Windows gotchas
 
 - `Settings.toggle_hotkey` is persisted and shown in the UI but **not wired**: `crates/vime-windows/src/hook.rs` hardcodes Alt+Z.
-- The hook ignores its own injected input via `LLKHF_INJECTED`. `VIME_DEBUG_LOG=1` (or a path) logs to `%TEMP%\vime-hook.log`; `VIME_DEBUG_ACCEPT_INJECTED=1` accepts only synthetic input tagged with `TEST_MARKER` (`0x56494D45`).
+- The hook ignores its own injected input via `LLKHF_INJECTED`. There is no debug logging (removed on privacy grounds); `VIME_DEBUG_ACCEPT_INJECTED=1` accepts only synthetic input tagged with `TEST_MARKER` (`0x56494D45`) for scripted testing.
 - The hook cancels the current word and passes keys through when Ctrl/Win is held or Vime's own window is foreground. A new backend should mirror this.
 - Closing the window hides to the tray; `--minimized` starts hidden. Tray, window icon, autostart (`HKCU\...\Run`) and global typing are Windows-only.
 
 ## Conventions
 
 - User-facing UI text and `README.md` are Vietnamese; comments and identifiers are English. Keep new UI strings Vietnamese.
-- Embedded dictionaries and the Telex corpus come from GoNhanh (BSD-3-Clause); attribution lives in `THIRD_PARTY_NOTICES.md`. Preserve it when touching `crates/vime-core/src/data/` or `tests/data/`.
+- The English dictionary derives from SCOWL (levels 10–40, MIT-like notice in `THIRD_PARTY_NOTICES.md`); the Vietnamese dictionary is compiled from `crates/vime-core/data-src/vi-dict.txt`. Keep the SCOWL notice when touching `crates/vime-core/src/data/english_words.txt`, and regenerate data only through `data-src/generate.mjs`.

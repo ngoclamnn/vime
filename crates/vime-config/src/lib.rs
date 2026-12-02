@@ -16,22 +16,6 @@ use serde::{Deserialize, Serialize};
 use vime_core::shortcut::Shortcut;
 use vime_core::EngineConfig;
 
-/// How Vietnamese text is delivered to the focused application.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum InjectionMethod {
-    /// `SendInput` with `KEYEVENTF_UNICODE` (fast, no clipboard side effects).
-    Unicode,
-    /// Copy to clipboard, paste, restore (fallback for legacy apps).
-    Clipboard,
-}
-
-impl Default for InjectionMethod {
-    fn default() -> Self {
-        Self::Unicode
-    }
-}
-
 /// Tone-mark placement style.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -45,6 +29,33 @@ pub enum ToneStyle {
 impl Default for ToneStyle {
     fn default() -> Self {
         Self::Modern
+    }
+}
+
+/// Hotkey that toggles Vietnamese input on and off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ToggleHotkey {
+    /// Ctrl + Left Shift (toggles when the combination is released without any
+    /// other key pressed in between, like the Windows language switcher).
+    CtrlShift,
+    /// Alt + Z.
+    AltZ,
+}
+
+impl Default for ToggleHotkey {
+    fn default() -> Self {
+        Self::AltZ
+    }
+}
+
+impl ToggleHotkey {
+    /// Human-readable label for the tray tooltip and the settings UI.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::CtrlShift => "Ctrl + Shift trái",
+            Self::AltZ => "Alt + Z",
+        }
     }
 }
 
@@ -98,10 +109,13 @@ pub struct Settings {
     pub enabled: bool,
     pub tone_style: ToneStyle,
     pub auto_restore: bool,
+    /// Undo priority: keep a double-tap correction (`hí` + `s` -> `his`) even
+    /// when the raw keys form an English word. Set to false to prefer the raw
+    /// keys (`hiss` stays `hiss`).
+    pub restore_priority: bool,
     pub macros_enabled: bool,
-    pub injection: InjectionMethod,
-    /// Hotkey used to toggle Vietnamese input, in a human-readable form.
-    pub toggle_hotkey: String,
+    /// Hotkey used to toggle Vietnamese input.
+    pub toggle_hotkey: ToggleHotkey,
     /// Start the backend automatically when the user logs in.
     pub autostart: bool,
     /// Show the current VI/EN mode in the tray tooltip.
@@ -116,9 +130,9 @@ impl Default for Settings {
             enabled: true,
             tone_style: ToneStyle::Modern,
             auto_restore: engine.auto_restore,
+            restore_priority: engine.restore_priority,
             macros_enabled: engine.macros_enabled,
-            injection: InjectionMethod::default(),
-            toggle_hotkey: "Alt+Z".to_string(),
+            toggle_hotkey: ToggleHotkey::default(),
             autostart: false,
             show_tray_indicator: true,
             macros: engine.shortcuts.iter().map(MacroEntry::from).collect(),
@@ -132,6 +146,7 @@ impl Settings {
         EngineConfig {
             modern_tone: self.tone_style == ToneStyle::Modern,
             auto_restore: self.auto_restore,
+            restore_priority: self.restore_priority,
             macros_enabled: self.macros_enabled,
             shortcuts: self.macros.iter().map(Shortcut::from).collect(),
         }
@@ -214,6 +229,8 @@ mod tests {
         let mut settings = Settings::default();
         settings.tone_style = ToneStyle::Traditional;
         settings.auto_restore = false;
+        settings.restore_priority = true;
+        settings.toggle_hotkey = ToggleHotkey::CtrlShift;
         settings.macros.push(MacroEntry {
             trigger: "test".into(),
             replacement: "kiểm tra".into(),
@@ -227,6 +244,8 @@ mod tests {
         let loaded = load_from(&path).unwrap();
         assert_eq!(loaded.tone_style, ToneStyle::Traditional);
         assert!(!loaded.auto_restore);
+        assert!(loaded.restore_priority);
+        assert_eq!(loaded.toggle_hotkey, ToggleHotkey::CtrlShift);
         assert_eq!(loaded.macros.len(), settings.macros.len());
         assert_eq!(loaded.macros.last().unwrap().trigger, "test");
         assert_eq!(loaded.engine_config().modern_tone, false);

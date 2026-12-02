@@ -20,20 +20,6 @@ pub enum ValidationError {
     InvalidTone,
 }
 
-impl ValidationError {
-    /// True when the error is about the overall consonant frame rather than the
-    /// vowel pattern. Used by English auto-restore.
-    pub fn is_structural(self) -> bool {
-        matches!(
-            self,
-            ValidationError::NoVowel
-                | ValidationError::InvalidInitial
-                | ValidationError::InvalidFinal
-                | ValidationError::InvalidSpelling
-        )
-    }
-}
-
 /// Validate a word buffer with an optional tone.
 pub fn validate(units: &[Unit], tone: Tone) -> Result<Syllable, ValidationError> {
     if units.is_empty() {
