@@ -1,11 +1,15 @@
 //! Vime settings application.
 
+// A GUI app should not open a console window (it would steal focus at launch).
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 
-use slint::{ModelRc, VecModel};
+use slint::{CloseRequestResponse, ModelRc, VecModel};
 use vime_config::{InjectionMethod, MacroEntry, Settings, ToneStyle};
+use vime_core::{Engine, EngineConfig, Step};
 
 #[cfg(windows)]
 mod tray;
@@ -21,9 +25,20 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_backend_note(backend_note().into());
     sync_ui(&ui, &settings.borrow());
     apply_backend(&settings.borrow());
+    refresh_preview(&ui, &settings.borrow());
 
     #[cfg(windows)]
-    start_backend();
+    {
+        // Keep the login entry pointing at the current executable.
+        if settings.borrow().autostart {
+            let _ = vime_windows::set_autostart(true);
+        }
+        start_backend();
+    }
+
+    // Closing the window keeps Vime running in the tray.
+    ui.window()
+        .on_close_requested(|| CloseRequestResponse::HideWindow);
 
     {
         let settings = settings.clone();
@@ -52,6 +67,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ToneStyle::Traditional
             };
             apply_backend(&settings.borrow());
+            refresh_preview(&ui, &settings.borrow());
             persist(&ui, &settings.borrow());
         });
     }
@@ -63,6 +79,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ui) = weak.upgrade() else { return };
             settings.borrow_mut().auto_restore = enabled;
             apply_backend(&settings.borrow());
+            refresh_preview(&ui, &settings.borrow());
             persist(&ui, &settings.borrow());
         });
     }
@@ -74,6 +91,24 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ui) = weak.upgrade() else { return };
             settings.borrow_mut().macros_enabled = enabled;
             apply_backend(&settings.borrow());
+            refresh_preview(&ui, &settings.borrow());
+            persist(&ui, &settings.borrow());
+        });
+    }
+
+    {
+        let settings = settings.clone();
+        let weak = ui.as_weak();
+        ui.on_autostart_changed(move |enabled| {
+            let Some(ui) = weak.upgrade() else { return };
+            settings.borrow_mut().autostart = enabled;
+            #[cfg(windows)]
+            if let Err(err) = vime_windows::set_autostart(enabled) {
+                settings.borrow_mut().autostart = !enabled;
+                ui.set_autostart(!enabled);
+                ui.set_status_text(format!("Không đổi được khởi động cùng Windows: {err}").into());
+                return;
+            }
             persist(&ui, &settings.borrow());
         });
     }
@@ -113,6 +148,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 entry.enabled = enabled;
             }
             sync_macros(&ui, &settings);
+            apply_backend(&settings);
+            refresh_preview(&ui, &settings);
         });
     }
 
@@ -143,7 +180,19 @@ fn main() -> Result<(), slint::PlatformError> {
                 settings.macros.remove(index);
             }
             sync_macros(&ui, &settings);
+            apply_backend(&settings);
+            refresh_preview(&ui, &settings);
             ui.set_status_text("Đã xoá cụm gõ tắt".into());
+        });
+    }
+
+    {
+        let settings = settings.clone();
+        let weak = ui.as_weak();
+        ui.on_try_input_changed(move |text| {
+            let Some(ui) = weak.upgrade() else { return };
+            let output = preview(&settings.borrow().engine_config(), text.as_str());
+            ui.set_try_output(output.into());
         });
     }
 
@@ -168,7 +217,18 @@ fn main() -> Result<(), slint::PlatformError> {
     #[cfg(windows)]
     tray::install(&ui, settings.clone());
 
-    ui.run()
+    // Keep running in the tray when the window is closed: the close callback
+    // only hides it, and the event loop must not quit with the last window.
+    // Started from the login entry, Vime goes straight to the tray instead of
+    // popping the settings window in the user's face.
+    let start_hidden = std::env::args().any(|arg| arg == "--minimized");
+    if !start_hidden {
+        ui.show()?;
+        #[cfg(windows)]
+        ensure_window_icon();
+    }
+    slint::run_event_loop_until_quit()?;
+    Ok(())
 }
 
 fn sync_ui(ui: &AppWindow, settings: &Settings) {
@@ -176,11 +236,14 @@ fn sync_ui(ui: &AppWindow, settings: &Settings) {
     ui.set_modern_tone(settings.tone_style == ToneStyle::Modern);
     ui.set_auto_restore(settings.auto_restore);
     ui.set_macros_enabled(settings.macros_enabled);
+    ui.set_autostart(settings.autostart);
     ui.set_injection(match settings.injection {
         InjectionMethod::Unicode => 0,
         InjectionMethod::Clipboard => 1,
     });
     ui.set_hotkey(settings.toggle_hotkey.clone().into());
+    ui.set_try_input("".into());
+    ui.set_try_output("".into());
     sync_macros(ui, settings);
 }
 
@@ -219,11 +282,58 @@ fn apply_backend(settings: &Settings) {
     }
 }
 
+/// Run the engine over a typed string and return what a text field would show.
+///
+/// Used by the “Thử gõ” preview so the settings window can demonstrate Telex
+/// without the global hook (which intentionally ignores Vime's own window).
+fn preview(config: &EngineConfig, input: &str) -> String {
+    let mut engine = Engine::new(config.clone());
+    let mut out = String::new();
+    for c in input.chars() {
+        if c.is_ascii_alphabetic() {
+            let step = engine.type_char(c);
+            apply_step(&mut out, &step);
+        } else {
+            let step = engine.boundary();
+            apply_step(&mut out, &step);
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn apply_step(out: &mut String, step: &Step) {
+    for _ in 0..step.backspace {
+        out.pop();
+    }
+    out.push_str(&step.text);
+}
+
+fn refresh_preview(ui: &AppWindow, settings: &Settings) {
+    let input = ui.get_try_input();
+    let output = preview(&settings.engine_config(), input.as_str());
+    ui.set_try_output(output.into());
+}
+
 #[cfg(windows)]
 fn start_backend() {
     // Install the hook on a dedicated thread with its own message loop; the
     // main thread stays free for Slint.
     std::thread::spawn(|| vime_windows::run());
+}
+
+/// The window handle only exists after the toolkit mapped the window, so poll
+/// briefly from a worker thread until the icon is applied.
+#[cfg(windows)]
+pub(crate) fn ensure_window_icon() {
+    std::thread::spawn(|| {
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            if vime_windows::apply_window_icon() {
+                break;
+            }
+        }
+    });
 }
 
 fn backend_note() -> &'static str {

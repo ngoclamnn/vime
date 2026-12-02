@@ -10,12 +10,32 @@
 //! workspace still builds on Linux for development.
 
 #[cfg(windows)]
+mod autostart;
+#[cfg(windows)]
 mod hook;
+#[cfg(windows)]
+mod icon;
 
+#[cfg(windows)]
+pub use autostart::set_autostart;
 #[cfg(windows)]
 pub use hook::{
     disable, enable, is_enabled, run, set_config, set_injection, InjectionMethod, VimeState,
 };
+#[cfg(windows)]
+pub use icon::apply_window_icon;
+
+/// No-op on other platforms; keeps the GUI platform-independent.
+#[cfg(not(windows))]
+pub fn set_autostart(_enabled: bool) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// No-op on other platforms.
+#[cfg(not(windows))]
+pub fn apply_window_icon() -> bool {
+    false
+}
 
 /// Placeholder for non-Windows builds.
 #[cfg(not(windows))]

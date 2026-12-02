@@ -23,3 +23,4 @@ tray-icon = "0.19"
 
 [build-dependencies]
 slint-build = "1.8"
+winresource = "0.1"

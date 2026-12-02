@@ -93,8 +93,13 @@ cargo build --release -p vime-gui
 
 - Hook `WH_KEYBOARD_LL` chạy ở thread riêng, Slint chạy ở main thread.
 - `Alt+Z` bật/tắt tiếng Việt. Sự kiện do Vime tự chèn có cờ `LLKHF_INJECTED` nên không bị xử lý lại.
-- Tray icon hiển thị VI/EN; menu có bật/tắt, mở cài đặt, ẩn cửa sổ, thoát.
+- Nhấp trái vào icon khay: chuyển giữa tiếng Việt và tiếng Anh (icon đổi màu xanh/xám).
+- Nhấp phải vào icon khay: menu **Mở cài đặt** và **Thoát Vime**.
+- Đóng cửa sổ (X) chỉ ẩn xuống khay; Vime vẫn gõ được. Thoát hẳn bằng menu khay.
+- Bật “Khởi động cùng Windows” trong tab Hệ thống: Vime thêm mục vào `HKCU\...\Run` và khởi động thu nhỏ vào khay (`--minimized`).
 - Có thể cross-compile từ Linux nếu có `mingw-w64` (`cargo build --target x86_64-pc-windows-gnu`).
+- Gỡ lỗi backend: đặt `VIME_DEBUG_LOG=1` (hoặc một đường dẫn tệp) trước khi chạy để ghi lại từng phím vào `%TEMP%\vime-hook.log`.
+- Icon ứng dụng/khay được vẽ lại bằng `crates/vime-gui/assets/generate-icons.ps1` (xuất `vime.ico`, `vime-icon.png`, `tray-vi.rgba`, `tray-en.rgba`). `build.rs` nhúng `vime.ico` vào `.exe` qua `winresource`.
 
 ## Cấu hình
 

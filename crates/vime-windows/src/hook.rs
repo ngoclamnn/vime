@@ -9,6 +9,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 
+mod debug;
+
 use vime_core::{Engine, EngineConfig, Step};
 use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::DataExchange::{
@@ -18,9 +20,9 @@ use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, 
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, GetKeyboardState, SendInput, ToUnicodeEx, INPUT, INPUT_0,
-    INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_BACK, VK_CONTROL, VK_DELETE,
-    VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN,
-    VK_RIGHT, VK_RWIN, VK_SPACE, VK_TAB, VK_UP,
+    INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_BACK, VK_CAPITAL, VK_CONTROL,
+    VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR,
+    VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, SetWindowsHookExW,
@@ -113,8 +115,11 @@ pub fn run() {
                 "vime-windows: SetWindowsHookExW failed with error {}",
                 GetLastError()
             );
+            debug::log(format_args!("hook install failed: {}", GetLastError()));
             return;
         }
+
+        debug::log(format_args!("hook installed on thread"));
 
         let mut msg = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
@@ -131,7 +136,9 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
     }
 
     let info = &*(lparam as *const KBDLLHOOKSTRUCT);
-    if info.flags & LLKHF_INJECTED != 0 {
+    if info.flags & LLKHF_INJECTED != 0
+        && !(debug::accept_injected() && info.dwExtraInfo == debug::TEST_MARKER)
+    {
         return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam);
     }
 
@@ -155,6 +162,14 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
 
     // Never interfere with shortcuts or our own settings window.
     if ctrl_down() || win_down() || is_own_foreground() {
+        if is_down {
+            debug::log(format_args!(
+                "vk={vk} skipped: ctrl={} win={} own_fg={}",
+                ctrl_down(),
+                win_down(),
+                is_own_foreground()
+            ));
+        }
         if let Ok(mut state) = STATE.lock() {
             state.engine.cancel_word();
         }
@@ -174,6 +189,11 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
         match vk {
             VK_BACK => {
                 let step = with_engine(|e| e.backspace());
+                // With no word in progress the engine has nothing to replay;
+                // let the application handle the key itself.
+                if step.is_noop() {
+                    return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam);
+                }
                 apply_step(step);
                 return 1;
             }
@@ -197,6 +217,11 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
         let mut buffer = [0u16; 8];
         let mut keys = [0u8; 256];
         GetKeyboardState(keys.as_mut_ptr());
+        // Our thread never dispatches ordinary key messages, so its cached
+        // keyboard state can be stale. Take the modifiers from the physical
+        // state so shifted letters are not lower-cased by mistake.
+        keys[VK_SHIFT as usize] = if shift_down() { 0x80 } else { 0 };
+        keys[VK_CAPITAL as usize] = unsafe { (GetAsyncKeyState(VK_CAPITAL as i32) & 1) as u8 };
         let foreground = GetForegroundWindow();
         let thread = GetWindowThreadProcessId(foreground, std::ptr::null_mut());
         let layout = GetKeyboardLayout(thread);
@@ -226,12 +251,26 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
 
         if c.is_ascii_alphabetic() {
             let step = with_engine(|e| e.type_char(c));
+            debug::log(format_args!(
+                "vk={vk} char='{c}' -> consumed={} backspace={} text='{}'",
+                step.consumed, step.backspace, step.text
+            ));
             if step.consumed {
                 apply_step(step);
                 return 1;
             }
-            // Pass through, but still apply any replacement (none expected).
-            apply_step(step);
+            // The key itself is about to reach the application, so the character
+            // that ends `step.text` must not be injected a second time. Any
+            // preceding text is a real replacement and still has to be sent.
+            let mut replacement = step.text;
+            replacement.pop();
+            if step.backspace > 0 || !replacement.is_empty() {
+                apply_step(Step {
+                    backspace: step.backspace,
+                    text: replacement,
+                    ..Step::pass()
+                });
+            }
             return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam);
         }
 
@@ -253,6 +292,10 @@ fn with_engine(f: impl FnOnce(&mut Engine) -> Step) -> Step {
 
 fn alt_down() -> bool {
     unsafe { GetAsyncKeyState(VK_MENU as i32) < 0 }
+}
+
+fn shift_down() -> bool {
+    unsafe { GetAsyncKeyState(VK_SHIFT as i32) < 0 }
 }
 
 fn ctrl_down() -> bool {
@@ -336,11 +379,18 @@ fn send(inputs: &[INPUT]) {
         return;
     }
     unsafe {
-        SendInput(
+        let sent = SendInput(
             inputs.len() as u32,
             inputs.as_ptr(),
             std::mem::size_of::<INPUT>() as i32,
         );
+        if sent as usize != inputs.len() {
+            debug::log(format_args!(
+                "SendInput sent {sent}/{} last_error={}",
+                inputs.len(),
+                GetLastError()
+            ));
+        }
     }
 }
 
