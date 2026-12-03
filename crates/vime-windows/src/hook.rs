@@ -10,14 +10,16 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 use vime_core::{Engine, EngineConfig, Step};
-use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, WPARAM};
-use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, GetKeyboardState, SendInput, ToUnicodeEx, INPUT, INPUT_0,
-    INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_BACK, VK_CAPITAL,
-    VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LCONTROL, VK_LEFT, VK_LSHIFT,
-    VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB,
-    VK_UP,
+    INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_BACK,
+    VK_CAPITAL, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LCONTROL, VK_LEFT,
+    VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
+    VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, SetWindowsHookExW,
@@ -35,6 +37,27 @@ static TOGGLE_HOTKEY: AtomicU8 = AtomicU8::new(HOTKEY_ALT_Z);
 /// Set when a non-modifier key was pressed between Ctrl and Shift, which
 /// disqualifies the combination from toggling (e.g. Ctrl+Shift+A).
 static COMBO_DIRTY: AtomicBool = AtomicBool::new(false);
+
+/// Use the Chromium-safe replacement (`Shift+Left` instead of backspaces) in
+/// browser address bars. On by default; the settings window can turn it off.
+static FIX_BROWSER_OMNIBOX: AtomicBool = AtomicBool::new(true);
+
+/// Address bar owners that need the Chromium workaround (see
+/// [`replacement_plan`]).
+const CHROMIUM_BROWSERS: &[&str] = &[
+    "chrome.exe",
+    "msedge.exe",
+    "brave.exe",
+    "chromium.exe",
+    "vivaldi.exe",
+    "opera.exe",
+    "coccoc.exe",
+];
+
+/// Cached answer for "is the foreground window a Chromium browser?", keyed by
+/// window handle and process id so a recycled handle cannot reuse a stale
+/// answer.
+static FOREGROUND_BROWSER: Mutex<Option<(isize, u32, bool)>> = Mutex::new(None);
 
 /// Marker `dwExtraInfo` used by scripted keystrokes so the hook can process
 /// them during testing while still ignoring its own synthetic input.
@@ -97,6 +120,14 @@ impl VimeState {
             Ordering::Relaxed,
         );
     }
+
+    /// Patch the way replacements are injected.
+    ///
+    /// With `enabled == false` every replacement deletes with plain backspaces
+    /// again, which is what non-browser applications expect.
+    pub fn set_fix_browser_omnibox(enabled: bool) {
+        FIX_BROWSER_OMNIBOX.store(enabled, Ordering::Relaxed);
+    }
 }
 
 pub fn enable() {
@@ -117,6 +148,12 @@ pub fn set_config(config: EngineConfig) {
 
 pub fn set_toggle_hotkey(hotkey: ToggleHotkey) {
     VimeState::set_toggle_hotkey(hotkey);
+}
+
+/// Configure the Chromium address-bar workaround (see
+/// [`VimeState::set_fix_browser_omnibox`]).
+pub fn set_fix_browser_omnibox(enabled: bool) {
+    VimeState::set_fix_browser_omnibox(enabled);
 }
 
 /// Install the hook and run the Windows message loop until the process exits.
@@ -365,10 +402,135 @@ fn is_own_foreground() -> bool {
 /// Apply an engine step by sending `KEYEVENTF_UNICODE` text.
 fn apply_step(step: Step) {
     if step.backspace > 0 {
-        send_backspaces(step.backspace);
+        let plan = replacement_plan(
+            step.backspace,
+            !step.text.is_empty(),
+            FIX_BROWSER_OMNIBOX.load(Ordering::Relaxed),
+            is_chromium_browser_foreground(),
+            alt_down(),
+        );
+        if plan.select_left {
+            send_select_left();
+        }
+        if plan.backspaces > 0 {
+            send_backspaces(plan.backspaces);
+        }
     }
     if !step.text.is_empty() {
         send_unicode(&step.text);
+    }
+}
+
+/// How a replacement has to be injected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ReplacementPlan {
+    /// Select the character before the caret with `Shift+Left` first.
+    select_left: bool,
+    /// Backspaces to send after the optional selection.
+    backspaces: usize,
+}
+
+/// Decide how to replace `backspace` characters with `text`.
+///
+/// Chromium's address bar keeps its inline autocompletion *selected* while the
+/// user types. A plain `Backspace` then deletes that suggestion instead of the
+/// character the engine meant to replace, so the replacement text lands next to
+/// the old text and letters are duplicated (`base` -> `baase`). Selecting the
+/// character first and letting the following text replace the selection is a
+/// single edit, which the omnibox handles correctly (the same workaround
+/// OpenKey/UniKey use).
+///
+/// The plan is only used when there is replacement text: a pure deletion cannot
+/// be expressed as "type over the selection".
+fn replacement_plan(
+    backspace: usize,
+    has_text: bool,
+    fix_browser_omnibox: bool,
+    chromium: bool,
+    alt_held: bool,
+) -> ReplacementPlan {
+    let plain = ReplacementPlan {
+        select_left: false,
+        backspaces: backspace,
+    };
+    if backspace == 0 || !has_text || !fix_browser_omnibox || alt_held || !chromium {
+        return plain;
+    }
+    ReplacementPlan {
+        select_left: true,
+        // `Shift+Left` already selects one character and the inserted text
+        // replaces it, so a single-character replacement needs no backspace.
+        backspaces: if backspace == 1 { 0 } else { backspace },
+    }
+}
+
+/// `Shift+Left`: select the character before the caret.
+///
+/// When the user is already holding Shift (capital letters) only the arrow is
+/// sent, so the physical Shift is neither released nor doubled.
+fn send_select_left() {
+    let shift_held = shift_down();
+    if !shift_held {
+        send(&[key_input(VK_LSHIFT as u16, 0)]);
+    }
+    send(&[
+        key_input_scan(VK_LEFT as u16, KEYEVENTF_EXTENDEDKEY, 0),
+        key_input_scan(VK_LEFT as u16, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, 0),
+    ]);
+    if !shift_held {
+        send(&[key_input(VK_LSHIFT as u16, KEYEVENTF_KEYUP)]);
+    }
+}
+
+/// Whether the focused window belongs to a Chromium-based browser.
+fn is_chromium_browser_foreground() -> bool {
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.is_null() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(window, &mut pid);
+        if pid == 0 {
+            return false;
+        }
+        if let Ok(cache) = FOREGROUND_BROWSER.lock() {
+            if let Some((handle, cached_pid, chromium)) = *cache {
+                if handle == window as isize && cached_pid == pid {
+                    return chromium;
+                }
+            }
+        }
+        let chromium = process_image_name(pid)
+            .map(|name| {
+                CHROMIUM_BROWSERS
+                    .iter()
+                    .any(|browser| name.eq_ignore_ascii_case(browser))
+            })
+            .unwrap_or(false);
+        if let Ok(mut cache) = FOREGROUND_BROWSER.lock() {
+            *cache = Some((window as isize, pid, chromium));
+        }
+        chromium
+    }
+}
+
+/// File name (no directory) of a process, e.g. `msedge.exe`.
+fn process_image_name(pid: u32) -> Option<String> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let mut buffer = [0u16; 260];
+        let mut len = buffer.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut len);
+        CloseHandle(process);
+        if ok == 0 {
+            return None;
+        }
+        let path = String::from_utf16_lossy(&buffer[..len as usize]);
+        path.rsplit(['\\', '/']).next().map(str::to_string)
     }
 }
 
@@ -423,5 +585,48 @@ fn send(inputs: &[INPUT]) {
         if sent as usize != inputs.len() {
             eprintln!("vime-windows: SendInput sent {sent}/{}", inputs.len());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chromium_plan(backspace: usize, has_text: bool) -> ReplacementPlan {
+        replacement_plan(backspace, has_text, true, true, false)
+    }
+
+    fn select(backspaces: usize) -> ReplacementPlan {
+        ReplacementPlan {
+            select_left: true,
+            backspaces,
+        }
+    }
+
+    fn plain(backspaces: usize) -> ReplacementPlan {
+        ReplacementPlan {
+            select_left: false,
+            backspaces,
+        }
+    }
+
+    #[test]
+    fn chromium_replacements_select_the_character_first() {
+        assert_eq!(chromium_plan(1, true), select(0));
+        assert_eq!(chromium_plan(2, true), select(2));
+        assert_eq!(chromium_plan(5, true), select(5));
+    }
+
+    #[test]
+    fn other_windows_keep_plain_backspaces() {
+        assert_eq!(replacement_plan(2, true, true, false, false), plain(2));
+        assert_eq!(replacement_plan(2, true, false, true, false), plain(2));
+    }
+
+    #[test]
+    fn pure_deletions_and_alt_chords_are_not_selected() {
+        assert_eq!(replacement_plan(3, false, true, true, false), plain(3));
+        assert_eq!(replacement_plan(2, true, true, true, true), plain(2));
+        assert_eq!(replacement_plan(0, true, true, true, false), plain(0));
     }
 }

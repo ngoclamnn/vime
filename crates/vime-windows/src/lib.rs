@@ -21,7 +21,10 @@ mod single_instance;
 #[cfg(windows)]
 pub use autostart::set_autostart;
 #[cfg(windows)]
-pub use hook::{disable, enable, is_enabled, run, set_config, set_toggle_hotkey, ToggleHotkey, VimeState};
+pub use hook::{
+    disable, enable, is_enabled, run, set_config, set_fix_browser_omnibox, set_toggle_hotkey,
+    ToggleHotkey, VimeState,
+};
 #[cfg(windows)]
 pub use icon::apply_window_icon;
 #[cfg(windows)]

@@ -116,6 +116,11 @@ pub struct Settings {
     pub macros_enabled: bool,
     /// Hotkey used to toggle Vietnamese input.
     pub toggle_hotkey: ToggleHotkey,
+    /// Replace characters in browser address bars with a single selection
+    /// edit (`Shift+Left` + text) instead of a burst of backspaces. Chromium's
+    /// omnibox keeps its inline autocompletion selected, which makes plain
+    /// backspaces duplicate letters (`base` -> `baase`).
+    pub fix_browser_omnibox: bool,
     /// Start the backend automatically when the user logs in.
     pub autostart: bool,
     /// Show the current VI/EN mode in the tray tooltip.
@@ -133,6 +138,7 @@ impl Default for Settings {
             restore_priority: engine.restore_priority,
             macros_enabled: engine.macros_enabled,
             toggle_hotkey: ToggleHotkey::default(),
+            fix_browser_omnibox: true,
             autostart: false,
             show_tray_indicator: true,
             macros: engine.shortcuts.iter().map(MacroEntry::from).collect(),
@@ -259,6 +265,7 @@ mod tests {
         let cfg = settings.engine_config();
         assert!(cfg.modern_tone);
         assert!(cfg.auto_restore);
+        assert!(settings.fix_browser_omnibox);
         assert!(!cfg.shortcuts.is_empty());
     }
 }

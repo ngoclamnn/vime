@@ -52,6 +52,7 @@ cargo build --release -p vime-gui
 ## Windows gotchas
 
 - `Settings.toggle_hotkey` is persisted and shown in the UI but **not wired**: `crates/vime-windows/src/hook.rs` hardcodes Alt+Z.
+- Chromium browsers keep their address bar's inline autocompletion selected, so a plain Backspace deletes that suggestion instead of the character the engine wants to replace (`base` -> `baase`). With `Settings.fix_browser_omnibox` (default on) `hook.rs::replacement_plan` replaces such text with `Shift+Left` + text in a single edit; every other window keeps the plain backspace path. Detection is by foreground process image name (`CHROMIUM_BROWSERS`), cached per HWND/PID.
 - The hook ignores its own injected input via `LLKHF_INJECTED`. There is no debug logging (removed on privacy grounds); `VIME_DEBUG_ACCEPT_INJECTED=1` accepts only synthetic input tagged with `TEST_MARKER` (`0x56494D45`) for scripted testing.
 - The hook cancels the current word and passes keys through when Ctrl/Win is held or Vime's own window is foreground. A new backend should mirror this.
 - Closing the window hides to the tray; `--minimized` starts hidden. Tray, window icon, autostart (`HKCU\...\Run`) and global typing are Windows-only.

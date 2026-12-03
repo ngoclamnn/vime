@@ -285,6 +285,7 @@ export component AppWindow inherits Window {
     in-out property <bool> auto-restore: true;
     in-out property <bool> restore-priority: false;
     in-out property <bool> macros-enabled: true;
+    in-out property <bool> fix-browser-omnibox: true;
     in-out property <bool> autostart: false;
     in-out property <int> hotkey: 1;
     in-out property <[MacroRow]> macros: [];
@@ -302,6 +303,7 @@ export component AppWindow inherits Window {
     callback auto-restore-changed(bool);
     callback restore-priority-changed(bool);
     callback macros-enabled-changed(bool);
+    callback fix-browser-omnibox-changed(bool);
     callback autostart-changed(bool);
     callback hotkey-changed(int);
     callback macro-changed(int, string, string, bool);
@@ -521,6 +523,18 @@ export component AppWindow inherits Window {
                                 toggled(v) => {
                                     root.macros-enabled = v;
                                     root.macros-enabled-changed(v);
+                                }
+                            }
+
+                            Divider { }
+
+                            SwitchRow {
+                                title: "Tương thích thanh địa chỉ trình duyệt";
+                                caption: "Tránh lặp chữ trên thanh địa chỉ Chrome, Edge, Brave… khi gõ tiếng Việt.";
+                                checked: root.fix-browser-omnibox;
+                                toggled(v) => {
+                                    root.fix-browser-omnibox = v;
+                                    root.fix-browser-omnibox-changed(v);
                                 }
                             }
 

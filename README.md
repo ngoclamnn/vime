@@ -117,6 +117,7 @@ auto_restore = true
 restore_priority = false
 macros_enabled = true
 toggle_hotkey = "Alt+Z"
+fix_browser_omnibox = true
 autostart = false
 show_tray_indicator = true
 
@@ -128,6 +129,8 @@ immediate = false
 ```
 
 `tone_style` nhận `"modern"` hoặc `"traditional"`.
+
+`fix_browser_omnibox` (mặc định `true`) sửa lỗi lặp chữ trên thanh địa chỉ các trình duyệt Chromium (Chrome, Edge, Brave, Cốc Cốc…): thay vì gửi nhiều lần Backspace, Vime chọn ký tự bằng `Shift + ←` rồi gõ đè, vì omnibox giữ phần gợi ý autocomplete ở trạng thái bôi đen và "nuốt" Backspace. Tắt tuỳ chọn này nếu gặp lỗi khi gõ trong trang web trên trình duyệt.
 
 ## Kiểm thử
 

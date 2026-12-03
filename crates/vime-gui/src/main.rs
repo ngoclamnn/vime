@@ -124,6 +124,17 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let settings = settings.clone();
         let weak = ui.as_weak();
+        ui.on_fix_browser_omnibox_changed(move |enabled| {
+            let Some(ui) = weak.upgrade() else { return };
+            settings.borrow_mut().fix_browser_omnibox = enabled;
+            apply_backend(&settings.borrow());
+            persist(&ui, &settings.borrow());
+        });
+    }
+
+    {
+        let settings = settings.clone();
+        let weak = ui.as_weak();
         ui.on_autostart_changed(move |enabled| {
             let Some(ui) = weak.upgrade() else { return };
             settings.borrow_mut().autostart = enabled;
@@ -277,6 +288,7 @@ fn sync_ui(ui: &AppWindow, settings: &Settings) {
     ui.set_auto_restore(settings.auto_restore);
     ui.set_restore_priority(settings.restore_priority);
     ui.set_macros_enabled(settings.macros_enabled);
+    ui.set_fix_browser_omnibox(settings.fix_browser_omnibox);
     ui.set_autostart(settings.autostart);
     ui.set_hotkey(match settings.toggle_hotkey {
         ToggleHotkey::CtrlShift => 0,
@@ -312,6 +324,7 @@ fn apply_backend(settings: &Settings) {
     {
         vime_windows::set_config(settings.engine_config());
         vime_windows::set_toggle_hotkey(settings.toggle_hotkey);
+        vime_windows::set_fix_browser_omnibox(settings.fix_browser_omnibox);
     }
     #[cfg(not(windows))]
     {
