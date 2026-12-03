@@ -59,6 +59,24 @@ const CHROMIUM_BROWSERS: &[&str] = &[
 /// answer.
 static FOREGROUND_BROWSER: Mutex<Option<(isize, u32, bool)>> = Mutex::new(None);
 
+/// ClassName of the omnibox text field in Chromium browsers. The omnibox is a
+/// native Views widget, so it shows up in the UI Automation tree under this
+/// stable C++ class name while every web page input is exposed with web CSS
+/// class names instead. Confirmed identical for Chrome and Edge; Chromium
+/// forks keep the `chrome/browser/ui/views` layer and therefore the name.
+const OMNIBOX_CLASS: &str = "OmniboxViewViews";
+
+/// How long the omnibox-focus verdict may be reused. Focus normally stays put
+/// while a word is being composed, so a short TTL collapses the burst of
+/// engine steps per word into a single UIA query without letting a stale
+/// verdict outlive a quick refocus.
+const OMNIBOX_FOCUS_TTL: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// Cached omnibox-focus verdict, keyed like [`FOREGROUND_BROWSER`] plus the
+/// time it was taken.
+static OMNIBOX_FOCUS: Mutex<Option<(isize, u32, std::time::Instant, Option<bool>)>> =
+    Mutex::new(None);
+
 /// Marker `dwExtraInfo` used by scripted keystrokes so the hook can process
 /// them during testing while still ignoring its own synthetic input.
 const TEST_MARKER: usize = 0x5649_4D45; // "VIME"
@@ -402,11 +420,19 @@ fn is_own_foreground() -> bool {
 /// Apply an engine step by sending `KEYEVENTF_UNICODE` text.
 fn apply_step(step: Step) {
     if step.backspace > 0 {
+        let fix = FIX_BROWSER_OMNIBOX.load(Ordering::Relaxed);
+        // Restrict the workaround to the actual address bar: inside web page
+        // fields plain backspaces are correct and the `Shift+Left` selection
+        // would only flash. When the focus cannot be determined (UIA failure)
+        // fall back to the workaround so letter duplication never returns.
+        let omnibox = fix
+            && is_chromium_browser_foreground()
+            && is_omnibox_focused().unwrap_or(true);
         let plan = replacement_plan(
             step.backspace,
             !step.text.is_empty(),
-            FIX_BROWSER_OMNIBOX.load(Ordering::Relaxed),
-            is_chromium_browser_foreground(),
+            fix,
+            omnibox,
             alt_down(),
         );
         if plan.select_left {
@@ -437,30 +463,36 @@ struct ReplacementPlan {
 /// character the engine meant to replace, so the replacement text lands next to
 /// the old text and letters are duplicated (`base` -> `baase`). Selecting the
 /// character first and letting the following text replace the selection is a
-/// single edit, which the omnibox handles correctly (the same workaround
-/// OpenKey/UniKey use).
+/// single edit, which the omnibox handles correctly (the workaround OpenKey
+/// uses, see tuyenvm/OpenKey#37).
 ///
-/// The plan is only used when there is replacement text: a pure deletion cannot
-/// be expressed as "type over the selection".
+/// Pure deletions use the same plan: the first backspace deletes the selected
+/// character, the rest delete further characters, so no text is required.
+///
+/// `omnibox` is the pre-computed verdict that the focused element is the
+/// Chromium address bar (see [`is_omnibox_focused`]); the selection plan is
+/// never used elsewhere.
 fn replacement_plan(
     backspace: usize,
     has_text: bool,
     fix_browser_omnibox: bool,
-    chromium: bool,
+    omnibox: bool,
     alt_held: bool,
 ) -> ReplacementPlan {
     let plain = ReplacementPlan {
         select_left: false,
         backspaces: backspace,
     };
-    if backspace == 0 || !has_text || !fix_browser_omnibox || alt_held || !chromium {
+    if backspace == 0 || !fix_browser_omnibox || alt_held || !omnibox {
         return plain;
     }
     ReplacementPlan {
         select_left: true,
         // `Shift+Left` already selects one character and the inserted text
         // replaces it, so a single-character replacement needs no backspace.
-        backspaces: if backspace == 1 { 0 } else { backspace },
+        // A pure deletion cannot lean on typed text and must delete the
+        // selection with the first backspace instead.
+        backspaces: if has_text && backspace == 1 { 0 } else { backspace },
     }
 }
 
@@ -512,6 +544,64 @@ fn is_chromium_browser_foreground() -> bool {
             *cache = Some((window as isize, pid, chromium));
         }
         chromium
+    }
+}
+
+/// Whether the focused element is the Chromium address bar.
+///
+/// `None` means the focus could not be determined (no UI Automation on this
+/// system, COM failure, missing element) and the caller should keep the old
+/// browser-wide behaviour.
+fn is_omnibox_focused() -> Option<bool> {
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(window, &mut pid);
+        if pid == 0 {
+            return None;
+        }
+        if let Ok(cache) = OMNIBOX_FOCUS.lock() {
+            if let Some((handle, cached_pid, at, verdict)) = *cache {
+                if handle == window as isize
+                    && cached_pid == pid
+                    && at.elapsed() < OMNIBOX_FOCUS_TTL
+                {
+                    return verdict;
+                }
+            }
+        }
+        let verdict = query_omnibox_focus();
+        if let Ok(mut cache) = OMNIBOX_FOCUS.lock() {
+            *cache = Some((window as isize, pid, std::time::Instant::now(), verdict));
+        }
+        verdict
+    }
+}
+
+/// Ask UI Automation which element holds the keyboard focus right now and
+/// compare its class name with [`OMNIBOX_CLASS`].
+///
+/// The query is made only when a Chromium browser is foreground and an engine
+/// step actually needs a replacement, so its cost (one COM call plus one
+/// property read) is paid a few times per word at most.
+fn query_omnibox_focus() -> Option<bool> {
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+    };
+    use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
+
+    unsafe {
+        // Apartment init on the hook thread; S_FALSE and RPC_E_CHANGED_MODE
+        // both mean an apartment already exists, which is all we need.
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let automation: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+        let element = automation.GetFocusedElement().ok()?;
+        let name = element.CurrentClassName().ok()?;
+        Some(name == OMNIBOX_CLASS)
     }
 }
 
@@ -595,7 +685,6 @@ mod tests {
     fn chromium_plan(backspace: usize, has_text: bool) -> ReplacementPlan {
         replacement_plan(backspace, has_text, true, true, false)
     }
-
     fn select(backspaces: usize) -> ReplacementPlan {
         ReplacementPlan {
             select_left: true,
@@ -618,15 +707,32 @@ mod tests {
     }
 
     #[test]
+    fn chromium_pure_deletions_also_select_the_character_first() {
+        // The first backspace deletes the selection, so a pure deletion needs
+        // at least one backspace even for a single character.
+        assert_eq!(chromium_plan(1, false), select(1));
+        assert_eq!(chromium_plan(2, false), select(2));
+        assert_eq!(chromium_plan(5, false), select(5));
+    }
+
+    #[test]
     fn other_windows_keep_plain_backspaces() {
         assert_eq!(replacement_plan(2, true, true, false, false), plain(2));
         assert_eq!(replacement_plan(2, true, false, true, false), plain(2));
     }
 
     #[test]
-    fn pure_deletions_and_alt_chords_are_not_selected() {
-        assert_eq!(replacement_plan(3, false, true, true, false), plain(3));
+    fn chromium_web_page_fields_keep_plain_backspaces() {
+        // The workaround only applies when the focused element is the address
+        // bar itself, not a text field inside the web page.
+        assert_eq!(replacement_plan(1, true, true, false, false), plain(1));
+        assert_eq!(replacement_plan(3, false, true, false, false), plain(3));
+    }
+
+    #[test]
+    fn alt_chords_and_zero_backspaces_are_not_selected() {
         assert_eq!(replacement_plan(2, true, true, true, true), plain(2));
+        assert_eq!(replacement_plan(3, false, true, true, true), plain(3));
         assert_eq!(replacement_plan(0, true, true, true, false), plain(0));
     }
 }

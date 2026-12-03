@@ -5353,6 +5353,7 @@ version = "0.1.0"
 dependencies = [
  "vime-config",
  "vime-core",
+ "windows",
  "windows-sys 0.59.0",
 ]
 

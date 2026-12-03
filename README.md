@@ -130,7 +130,7 @@ immediate = false
 
 `tone_style` nhận `"modern"` hoặc `"traditional"`.
 
-`fix_browser_omnibox` (mặc định `true`) sửa lỗi lặp chữ trên thanh địa chỉ các trình duyệt Chromium (Chrome, Edge, Brave, Cốc Cốc…): thay vì gửi nhiều lần Backspace, Vime chọn ký tự bằng `Shift + ←` rồi gõ đè, vì omnibox giữ phần gợi ý autocomplete ở trạng thái bôi đen và "nuốt" Backspace. Tắt tuỳ chọn này nếu gặp lỗi khi gõ trong trang web trên trình duyệt.
+`fix_browser_omnibox` (mặc định `true`) sửa lỗi lặp chữ trên thanh địa chỉ các trình duyệt Chromium (Chrome, Edge, Brave, Cốc Cốc…): thay vì gửi Backspace thường — thứ chỉ xoá được phần gợi ý autocomplete đang bôi đen — Vime chọn ký tự bằng `Shift + ←` rồi xoá/gõ đè, áp dụng cho cả xoá thuần lẫn thay thế ký tự. Vime dùng UI Automation để nhận biết ô đang focus: chỉ thanh địa chỉ (class `OmniboxViewViews`) mới được áp dụng workaround, còn các ô nhập trong trang web giữ đường Backspace thường. Nếu không xác định được focus, Vime quay về hành vi cũ (áp dụng workaround cho toàn trình duyệt). Tắt tuỳ chọn này nếu vẫn gặp lỗi trong trình duyệt.
 
 ## Kiểm thử
 
