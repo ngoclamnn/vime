@@ -8,8 +8,9 @@
 //! The main lever is validation, not the dictionaries. Every transformation is
 //! gated on the buffer being a valid syllable, so a rendering that is *not* a
 //! valid syllable can only come from English letters being read as modifiers
-//! (`extras` -> `ẽtras`). A valid rendering is trusted unless a dictionary
-//! heuristic recognises the raw keys as English.
+//! (`extras` -> `ẽtras`) or from a deliberate `đ` abbreviation (`ddc` -> `đc`).
+//! A valid rendering is trusted unless a dictionary heuristic recognises the
+//! raw keys as English.
 
 use crate::dictionary::{is_english, is_vietnamese, should_keep};
 
@@ -44,6 +45,9 @@ pub struct RestoreInput<'a> {
     /// The rendered word is a complete, valid Vietnamese syllable, as decided by
     /// the same [`crate::validation::validate`] gate that allows transformations.
     pub valid_word: bool,
+    /// The rendering carries the `đ` stroke and no vowel at all: a deliberate
+    /// Vietnamese abbreviation such as `đc`, `đt` or `đg`.
+    pub stroke_abbrev: bool,
 }
 
 /// Decide whether the raw keystrokes should be restored.
@@ -81,6 +85,15 @@ pub fn should_restore(input: RestoreInput<'_>) -> bool {
     // Short Vietnamese words that are also English words should stay Vietnamese
     // (as, is, us, ...), see the upstream keep list.
     if should_keep(&raw) {
+        return false;
+    }
+
+    // A `đ` stroke with no vowel is a deliberate Vietnamese abbreviation
+    // (`ddc` -> `đc`, `ddt` -> `đt`, `ddg` -> `đg`). No English word produces
+    // this shape: a `dd` inside one (`add`, `middle`) never validates into a
+    // stroke, so the rendered form is intentional and must survive the
+    // boundary.
+    if input.stroke_abbrev {
         return false;
     }
 
@@ -214,6 +227,7 @@ mod tests {
             explicit_revert,
             restore_priority,
             valid_word,
+            stroke_abbrev: false,
         })
     }
 
@@ -240,6 +254,26 @@ mod tests {
     fn invalid_renderings_are_always_restored() {
         // No dictionary entry is needed: the rendering is not a Vietnamese
         // syllable, so the modifiers must have been English letters.
+        assert!(restore("extras", "ẽtras", false, false));
+    }
+
+    #[test]
+    fn stroke_abbreviations_are_kept() {
+        // A vowel-less `đ` stroke is a deliberate shorthand (`đc`, `đt`), not
+        // an English word, even though it is not a valid syllable.
+        assert!(!should_restore(RestoreInput {
+            raw: "ddc",
+            rendered: "đc",
+            had_transform: true,
+            tone_only: false,
+            tone_mid_word: false,
+            explicit_revert: false,
+            restore_priority: false,
+            valid_word: false,
+            stroke_abbrev: true,
+        }));
+
+        // Without the stroke the invalid rendering is still restored.
         assert!(restore("extras", "ẽtras", false, false));
     }
 
@@ -303,6 +337,7 @@ mod tests {
             explicit_revert: false,
             restore_priority: false,
             valid_word: false,
+            stroke_abbrev: false,
         }));
     }
 

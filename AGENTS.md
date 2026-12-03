@@ -23,7 +23,8 @@ Vime is a Vietnamese Telex input method: a Rust workspace with a platform-indepe
 - `boundary()` is what flushes macro expansion and English auto-restore. The
   restore decision is driven by `is_valid_word()` (the same gate that allows
   transformations) before any dictionary heuristic: a rendering that is not a
-  valid syllable is always reverted to the raw keys.
+  valid syllable is always reverted to the raw keys, except a vowel-less `đ`
+  shorthand (`ddc` -> `đc`, `ddt` -> `đt`), which is deliberate.
 - `backspace()` replays from the raw key history, so diacritics are recomputed
   correctly.
 - Cutoffs: the word buffer is capped at `MAX_WORD_CHARS` (32). Past the cap the

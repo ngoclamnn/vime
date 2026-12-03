@@ -267,6 +267,11 @@ impl Engine {
             if !done && self.config.auto_restore {
                 let tone_only = self.tone != Tone::Ngang
                     && !self.units.iter().any(|u| u.diacritic != Diacritic::None);
+                let stroke_abbrev = self
+                    .units
+                    .iter()
+                    .any(|u| u.diacritic == Diacritic::Stroke)
+                    && !self.units.iter().any(Unit::is_vowel);
                 if restore::should_restore(RestoreInput {
                     raw: &raw,
                     rendered: &rendered,
@@ -276,6 +281,7 @@ impl Engine {
                     explicit_revert: self.explicit_revert,
                     restore_priority: self.config.restore_priority,
                     valid_word: self.is_valid_word(),
+                    stroke_abbrev,
                 }) {
                     final_text = raw;
                 }

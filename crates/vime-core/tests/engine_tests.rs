@@ -352,6 +352,22 @@ fn long_runs_stop_being_a_word() {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn stroke_abbreviations_survive_the_boundary() {
+    // `đ` + consonant shorthands are deliberate abbreviations: `đc` (được),
+    // `đt` (điện thoại), `đg` (đang). They are not valid syllables, but they
+    // must not be reverted to the raw `dd...` keys at the word boundary.
+    assert_eq!(typer("ddc "), "đc ");
+    assert_eq!(typer("ddt "), "đt ");
+    assert_eq!(typer("ddg "), "đg ");
+    assert_eq!(typer("DDC "), "ĐC ");
+    assert_eq!(typer("dd "), "đ ");
+
+    // English words that contain `dd` never take the stroke, so they are
+    // unaffected by the rule.
+    assert_eq!(typer("add "), "add ");
+}
+
+#[test]
 fn english_is_restored_on_boundary() {
     for word in [
         "text", "expect", "water", "window", "their", "pair", "raw", "fix", "risk", "disk",
