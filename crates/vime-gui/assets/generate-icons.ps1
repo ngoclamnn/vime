@@ -7,23 +7,25 @@
 #   powershell -ExecutionPolicy Bypass -File generate-icons.ps1
 #
 # Design: a bold letter V with round caps and a round vertex, split into two
-# tones along the left stem - the lit side in Vime red, the shaded side in a
-# deeper red. The app icon puts that V on a warm off-white rounded square; the
-# tray and the settings window header use the same V in white on a solid
-# rounded badge (red while Vietnamese is on, grey while it is off).
+# tones along the left stem - a bright yellow lit side and a deeper amber
+# shaded side. The V sits on a red plate that fades diagonally from a lighter
+# red in the top left corner to a deep red in the bottom right. With
+# Vietnamese off the same layout flips to greys. The tray and the settings
+# window header use the same V on a smaller solid-edged badge.
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
 $outDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-$RED       = [System.Drawing.Color]::FromArgb(255, 229, 53, 47)   # lit side of the V
-$RED_DARK  = [System.Drawing.Color]::FromArgb(255, 168, 35, 28)   # shaded side of the V
-$PALE      = [System.Drawing.Color]::FromArgb(255, 251, 240, 239) # plate behind the V
-$GREY      = [System.Drawing.Color]::FromArgb(255, 158, 157, 152) # off: lit side
-$GREY_DARK = [System.Drawing.Color]::FromArgb(255, 112, 111, 107) # off: shaded side
-$PLATE_GREY= [System.Drawing.Color]::FromArgb(255, 236, 235, 232) # off: plate
-$WHITE     = [System.Drawing.Color]::FromArgb(255, 255, 255, 255)
+$RED_TOP    = [System.Drawing.Color]::FromArgb(255, 244, 74, 58)  # plate, light corner
+$RED_BOTTOM = [System.Drawing.Color]::FromArgb(255, 176, 30, 24)  # plate, dark corner
+$YELLOW     = [System.Drawing.Color]::FromArgb(255, 255, 211, 77)  # lit side of the V
+$AMBER      = [System.Drawing.Color]::FromArgb(255, 226, 160, 24)  # shaded side of the V
+$GREY_TOP   = [System.Drawing.Color]::FromArgb(255, 168, 167, 162)  # off: plate, light corner
+$GREY_BOTTOM= [System.Drawing.Color]::FromArgb(255, 108, 107, 103)  # off: plate, dark corner
+$GREY_LIT   = [System.Drawing.Color]::FromArgb(255, 240, 239, 236)  # off: lit side of the V
+$GREY_SHADE = [System.Drawing.Color]::FromArgb(255, 186, 185, 181)  # off: shaded side of the V
 
 function New-RoundedRectPath([single]$x, [single]$y, [single]$w, [single]$h, [single]$r) {
     $p = New-Object System.Drawing.Drawing2D.GraphicsPath
@@ -60,11 +62,18 @@ function Scale-Down([System.Drawing.Bitmap]$bmp, [int]$size) {
     return $target
 }
 
-function Fill-RoundRect($g, [single]$x, [single]$y, [single]$w, [single]$h, [single]$r, [System.Drawing.Color]$color) {
+function Fill-RoundRect($g, [single]$x, [single]$y, [single]$w, [single]$h, [single]$r, $brush) {
     $p = New-RoundedRectPath $x $y $w $h $r
-    $b = New-Object System.Drawing.SolidBrush($color)
-    $g.FillPath($b, $p)
-    $b.Dispose(); $p.Dispose()
+    $g.FillPath($brush, $p)
+    $p.Dispose()
+}
+
+# The plate: a diagonal fade from the light colour in the top left corner to
+# the dark colour in the bottom right.
+function New-PlateBrush([single]$s, [System.Drawing.Color]$top, [System.Drawing.Color]$bottom) {
+    $p1 = New-Object System.Drawing.PointF([single]0, [single]0)
+    $p2 = New-Object System.Drawing.PointF($s, $s)
+    return New-Object System.Drawing.Drawing2D.LinearGradientBrush($p1, $p2, $top, $bottom)
 }
 
 # The letter V: a thick polyline with round caps and a round join, so both
@@ -92,21 +101,24 @@ function Draw-LetterV($g, [single]$s, [single]$x0, [single]$y0, [single]$x1, [si
     $pen2.Dispose()
 }
 
-# The app icon: the two-tone V on a warm off-white rounded square.
-#   state 'vi' -> Vietnamese on: red V.
-#   state 'en' -> Vietnamese off: grey V on a grey plate.
+# The app icon: the two-tone yellow V on a red plate that fades diagonally.
+#   state 'vi' -> Vietnamese on: red plate, yellow V.
+#   state 'en' -> Vietnamese off: grey plate, grey V.
 function New-AppIcon([int]$size, [string]$state) {
     $s = [single]($size * 4)
     $cv = New-Canvas $s
     $bmp = $cv[0]; $g = $cv[1]
 
     if ($state -eq 'en') {
-        $plate = $PLATE_GREY; $lit = $GREY; $shade = $GREY_DARK
+        $top = $GREY_TOP; $bottom = $GREY_BOTTOM; $lit = $GREY_LIT; $shade = $GREY_SHADE
     } else {
-        $plate = $PALE; $lit = $RED; $shade = $RED_DARK
+        $top = $RED_TOP; $bottom = $RED_BOTTOM; $lit = $YELLOW; $shade = $AMBER
     }
 
+    $plate = New-PlateBrush $s $top $bottom
     Fill-RoundRect $g 0 0 $s $s ([single]($s * 0.235)) $plate
+    $plate.Dispose()
+
     Draw-LetterV $g $s ([single]($s * 0.225)) ([single]($s * 0.175)) ([single]($s * 0.775)) ([single]($s * 0.175)) ([single]($s * 0.520)) ([single]($s * 0.815)) ([single]($s * 0.185)) $lit $shade
 
     $g.Dispose()
@@ -114,16 +126,24 @@ function New-AppIcon([int]$size, [string]$state) {
     return Scale-Down $bmp $size
 }
 
-# The badge: a solid rounded square with the V in white. Used for the tray
-# and for the settings window header.
+# The badge: the same V on a smaller badge, used for the tray and for the
+# settings window header.
 function New-BadgeIcon([int]$size, [string]$state) {
     $s = [single]($size * 4)
     $cv = New-Canvas $s
     $bmp = $cv[0]; $g = $cv[1]
 
-    $bg = if ($state -eq 'en') { $GREY } else { $RED }
-    Fill-RoundRect $g 0 0 $s $s ([single]($s * 0.235)) $bg
-    Draw-LetterV $g $s ([single]($s * 0.265)) ([single]($s * 0.255)) ([single]($s * 0.735)) ([single]($s * 0.255)) ([single]($s * 0.520)) ([single]($s * 0.760)) ([single]($s * 0.150)) $WHITE $WHITE
+    if ($state -eq 'en') {
+        $top = $GREY_TOP; $bottom = $GREY_BOTTOM; $lit = $GREY_LIT; $shade = $GREY_SHADE
+    } else {
+        $top = $RED_TOP; $bottom = $RED_BOTTOM; $lit = $YELLOW; $shade = $AMBER
+    }
+
+    $plate = New-PlateBrush $s $top $bottom
+    Fill-RoundRect $g 0 0 $s $s ([single]($s * 0.235)) $plate
+    $plate.Dispose()
+
+    Draw-LetterV $g $s ([single]($s * 0.265)) ([single]($s * 0.255)) ([single]($s * 0.735)) ([single]($s * 0.255)) ([single]($s * 0.520)) ([single]($s * 0.760)) ([single]($s * 0.150)) $lit $shade
 
     $g.Dispose()
     if ($s -eq $size) { return $bmp }

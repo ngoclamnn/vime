@@ -96,12 +96,12 @@ cargo build --release -p vime-gui
 - Cửa sổ cài đặt dùng renderer CPU của Slint (không mở OpenGL, không bật UIA) nên nhẹ RAM và không cần driver đồ họa.
 - Hook `WH_KEYBOARD_LL` chạy ở thread riêng của daemon.
 - `Alt+Z` bật/tắt tiếng Việt. Sự kiện do Vime tự chèn có cờ `LLKHF_INJECTED` nên không bị xử lý lại.
-- Nhấp trái vào icon khay: chuyển giữa tiếng Việt và tiếng Anh (icon đổi giữa badge đỏ có chữ `V` trắng và badge xám).
+- Nhấp trái vào icon khay: chuyển giữa tiếng Việt và tiếng Anh (icon đổi giữa badge đỏ và badge xám).
 - Nhấp phải vào icon khay: menu **Mở cài đặt** và **Thoát Vime**.
 - Đóng cửa sổ (X) thoát tiến trình cài đặt; daemon vẫn chạy trong khay và gõ được. Thoát hẳn bằng menu khay.
 - Bật “Khởi động cùng Windows” trong tab Hệ thống: Vime thêm mục vào `HKCU\...\Run` và khởi động daemon nền (`--minimized`).
 - Có thể cross-compile từ Linux nếu có `mingw-w64` (`cargo build --target x86_64-pc-windows-gnu`).
-- Icon ứng dụng/khay được vẽ lại bằng `crates/vime-gui/assets/generate-icons.ps1` (xuất `vime.ico`, `vime-icon.png`, `vime-icon-en.png`, `vime-mark.png`, `tray-vi.rgba`, `tray-en.rgba`). `build.rs` nhúng `vime.ico` vào `.exe` qua `winresource`. Thiết kế là chữ `V` bo tròn, chia hai tông theo nét trái (nửa sáng đỏ Vime, nửa tối đỏ đậm): icon ứng dụng đặt chữ `V` đó trên ô bo góc màu kem, còn icon khay và đầu cửa sổ cài đặt dùng ô bo góc đặc (đỏ khi bật tiếng Việt, xám khi tắt) với chữ `V` trắng. Bản tắt của icon ứng dụng dùng bản xám.
+- Icon ứng dụng/khay được vẽ lại bằng `crates/vime-gui/assets/generate-icons.ps1` (xuất `vime.ico`, `vime-icon.png`, `vime-icon-en.png`, `vime-mark.png`, `tray-vi.rgba`, `tray-en.rgba`). `build.rs` nhúng `vime.ico` vào `.exe` qua `winresource`. Thiết kế là chữ `V` bo tròn, chia hai tông theo nét trái (nửa sáng vàng, nửa tối hổ phách), đặt trên ô bo góc đỏ có gradient chéo (sáng ở góc trên-trái, đậm ở góc dưới-phải). Icon khay và đầu cửa sổ cài đặt dùng badge nhỏ hơn cùng kiểu. Khi tắt tiếng Việt, toàn bộ icon chuyển sang tông xám.
 
 ## Cấu hình
 
