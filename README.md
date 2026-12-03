@@ -30,9 +30,9 @@ Vime dùng kiểu gõ **Telex**, đặt dấu theo cả kiểu cũ và kiểu m�
 crates/
   vime-core/      engine Telex thuần Rust, không phụ thuộc nền tảng
   vime-config/    đọc/ghi cấu hình TOML
-  vime-windows/   hook bàn phím + SendInput (chỉ Windows)
+  vime-windows/   hook bàn phím + SendInput + IPC giữa hai tiến trình (chỉ Windows)
   vime-linux/     backend IBus/Fcitx5 (giai đoạn 5 — khung chờ, chưa triển khai)
-  vime-gui/       giao diện Slint + tray Windows
+  vime-gui/       giao diện Slint + daemon nền (tray) trên Windows
 ```
 
 ### Engine
@@ -92,12 +92,14 @@ cargo build --release -p vime-gui
 .\target\release\vime-gui.exe
 ```
 
-- Hook `WH_KEYBOARD_LL` chạy ở thread riêng, Slint chạy ở main thread.
+- Vime chạy **hai tiến trình**: daemon nền (`--minimized`) giữ hook + icon khay, và cửa sổ cài đặt Slint chỉ mở khi cần. Nhờ vậy Slint, OpenGL và cache font không nằm trong RAM lúc đang gõ.
+- Cửa sổ cài đặt dùng renderer CPU của Slint (không mở OpenGL, không bật UIA) nên nhẹ RAM và không cần driver đồ họa.
+- Hook `WH_KEYBOARD_LL` chạy ở thread riêng của daemon.
 - `Alt+Z` bật/tắt tiếng Việt. Sự kiện do Vime tự chèn có cờ `LLKHF_INJECTED` nên không bị xử lý lại.
 - Nhấp trái vào icon khay: chuyển giữa tiếng Việt và tiếng Anh (icon đổi màu xanh/xám).
 - Nhấp phải vào icon khay: menu **Mở cài đặt** và **Thoát Vime**.
-- Đóng cửa sổ (X) chỉ ẩn xuống khay; Vime vẫn gõ được. Thoát hẳn bằng menu khay.
-- Bật “Khởi động cùng Windows” trong tab Hệ thống: Vime thêm mục vào `HKCU\...\Run` và khởi động thu nhỏ vào khay (`--minimized`).
+- Đóng cửa sổ (X) thoát tiến trình cài đặt; daemon vẫn chạy trong khay và gõ được. Thoát hẳn bằng menu khay.
+- Bật “Khởi động cùng Windows” trong tab Hệ thống: Vime thêm mục vào `HKCU\...\Run` và khởi động daemon nền (`--minimized`).
 - Có thể cross-compile từ Linux nếu có `mingw-w64` (`cargo build --target x86_64-pc-windows-gnu`).
 - Icon ứng dụng/khay được vẽ lại bằng `crates/vime-gui/assets/generate-icons.ps1` (xuất `vime.ico`, `vime-icon.png`, `tray-vi.rgba`, `tray-en.rgba`). `build.rs` nhúng `vime.ico` vào `.exe` qua `winresource`.
 

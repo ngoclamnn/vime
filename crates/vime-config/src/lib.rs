@@ -200,8 +200,15 @@ impl Settings {
         }
         let text = toml::to_string_pretty(self)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        let tmp = path.with_extension("toml.tmp");
-        fs::write(&tmp, text)?;
+        // The daemon and the settings window are separate processes and may
+        // save at the same time; a per-process temp name keeps one from
+        // clobbering the other's half-written file. The rename itself is
+        // atomic, so readers always see a complete config.
+        let tmp = path.with_extension(format!("toml.{}.tmp", std::process::id()));
+        if let Err(err) = fs::write(&tmp, text) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err);
+        }
         fs::rename(&tmp, &path)?;
         Ok(())
     }

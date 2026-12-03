@@ -10,7 +10,16 @@ build = "build.rs"
 vime-core = { workspace = true }
 vime-config = { workspace = true }
 serde = { workspace = true }
-slint = "1.8"
+slint = { version = "1.8", default-features = false, features = [
+    "std",
+    "backend-winit",
+    # The settings window only shows a few controls, so the CPU renderer is
+    # plenty and avoids loading the OpenGL stack (on Windows the Intel driver
+    # DLLs alone cost tens of megabytes). Accessibility/UIA and Slint's own
+    # tray are omitted: Vime has its own tray and does not need the UIA tree.
+    "renderer-software",
+    "compat-1-2",
+] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Feature-unify with Slint so fontconfig is loaded with dlopen instead of

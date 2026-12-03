@@ -59,6 +59,18 @@ const CHROMIUM_BROWSERS: &[&str] = &[
 /// answer.
 static FOREGROUND_BROWSER: Mutex<Option<(isize, u32, bool)>> = Mutex::new(None);
 
+/// This executable's path, used to recognise Vime's own windows. The settings
+/// window is a separate process running the same `.exe`, so a process-id
+/// comparison is not enough.
+static OWN_EXE: LazyLock<Option<String>> = LazyLock::new(|| {
+    std::env::current_exe()
+        .ok()
+        .map(|path| path.to_string_lossy().into_owned())
+});
+
+/// Cached [`is_own_foreground`] verdict, keyed like [`FOREGROUND_BROWSER`].
+static OWN_FOREGROUND: Mutex<Option<(isize, u32, bool)>> = Mutex::new(None);
+
 /// ClassName of the omnibox text field in Chromium browsers. The omnibox is a
 /// native Views widget, so it shows up in the UI Automation tree under this
 /// stable C++ class name while every web page input is exposed with web CSS
@@ -172,6 +184,17 @@ pub fn set_toggle_hotkey(hotkey: ToggleHotkey) {
 /// [`VimeState::set_fix_browser_omnibox`]).
 pub fn set_fix_browser_omnibox(enabled: bool) {
     VimeState::set_fix_browser_omnibox(enabled);
+}
+
+/// Push a whole settings file into the hook.
+///
+/// Used by the daemon at startup and whenever the settings window reports a
+/// save. The live on/off mode is deliberately *not* part of this: it is
+/// carried separately so a tray toggle cannot be reverted by a stale copy.
+pub fn apply_settings(settings: &vime_config::Settings) {
+    VimeState::set_engine_config(settings.engine_config());
+    VimeState::set_toggle_hotkey(settings.toggle_hotkey);
+    VimeState::set_fix_browser_omnibox(settings.fix_browser_omnibox);
 }
 
 /// Install the hook and run the Windows message loop until the process exits.
@@ -404,7 +427,12 @@ fn is_modifier(vk: u32) -> bool {
     )
 }
 
-/// Avoid transforming text inside Vime's own settings window.
+/// Avoid transforming text inside Vime's own windows.
+///
+/// The settings window is a separate process nowadays, so the foreground
+/// process is compared by executable path instead of process id: the daemon
+/// and the settings UI are the same `vime-gui.exe`. The verdict is cached per
+/// foreground window because this runs for every key press.
 fn is_own_foreground() -> bool {
     unsafe {
         let mut pid = 0u32;
@@ -413,7 +441,24 @@ fn is_own_foreground() -> bool {
             return false;
         }
         GetWindowThreadProcessId(window, &mut pid);
-        pid == GetCurrentProcessId()
+        if pid == GetCurrentProcessId() {
+            return true;
+        }
+        if let Ok(cache) = OWN_FOREGROUND.lock() {
+            if let Some((handle, cached_pid, own)) = *cache {
+                if handle == window as isize && cached_pid == pid {
+                    return own;
+                }
+            }
+        }
+        let own = match (process_image_path(pid), OWN_EXE.as_deref()) {
+            (Some(path), Some(own_exe)) => path.eq_ignore_ascii_case(own_exe),
+            _ => false,
+        };
+        if let Ok(mut cache) = OWN_FOREGROUND.lock() {
+            *cache = Some((window as isize, pid, own));
+        }
+        own
     }
 }
 
@@ -605,23 +650,27 @@ fn query_omnibox_focus() -> Option<bool> {
     }
 }
 
-/// File name (no directory) of a process, e.g. `msedge.exe`.
-fn process_image_name(pid: u32) -> Option<String> {
+/// Full image path of a process, e.g. `C:\...\vime-gui.exe`.
+fn process_image_path(pid: u32) -> Option<String> {
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if process.is_null() {
             return None;
         }
-        let mut buffer = [0u16; 260];
+        let mut buffer = [0u16; 1024];
         let mut len = buffer.len() as u32;
         let ok = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut len);
         CloseHandle(process);
         if ok == 0 {
             return None;
         }
-        let path = String::from_utf16_lossy(&buffer[..len as usize]);
-        path.rsplit(['\\', '/']).next().map(str::to_string)
+        Some(String::from_utf16_lossy(&buffer[..len as usize]))
     }
+}
+
+/// File name (no directory) of a process, e.g. `msedge.exe`.
+fn process_image_name(pid: u32) -> Option<String> {
+    process_image_path(pid).and_then(|path| path.rsplit(['\\', '/']).next().map(str::to_string))
 }
 
 fn send_backspaces(count: usize) {

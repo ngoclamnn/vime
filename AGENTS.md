@@ -12,9 +12,9 @@ Vime is a Vietnamese Telex input method: a Rust workspace with a platform-indepe
 
 - `crates/vime-core` — pure Telex engine, no I/O, only `serde`. Public API: `Engine::{type_char, boundary, backspace, render, cancel_word, undo_word, rebuild}` and `EngineConfig`.
 - `crates/vime-config` — `Settings` <-> TOML persistence. Loads `%APPDATA%\vime\config.toml` (Linux: `~/.config/vime/config.toml`); unknown keys ignored, malformed files renamed to `.toml.bak`, saves are temp-file + rename.
-- `crates/vime-windows` — `cfg(windows)`-only hook, `SendInput` Unicode injection, tray icon, autostart. On other platforms it exposes no-ops so the workspace still builds.
+- `crates/vime-windows` — `cfg(windows)`-only hook, `SendInput` Unicode injection, autostart, and the named-object IPC (`ipc.rs`) plus message pump (`message_loop.rs`) shared by Vime's two processes. On other platforms it exposes no-ops so the workspace still builds.
 - `crates/vime-linux` — intentionally a stub (`IMPLEMENTED == false`, phase 5). Do not add IBus/Fcitx5 unless asked.
-- `crates/vime-gui` — Slint app; `ui/main.slint` is compiled by `build.rs`. On Windows the hook runs on a worker thread and Slint owns the main thread.
+- `crates/vime-gui` — Slint app; `ui/main.slint` is compiled by `build.rs`. The same binary has two roles: `--minimized`/`--daemon` runs the background daemon (`src/daemon.rs`: hook thread + tray + config poller) with no Slint window; any other launch opens the short-lived settings window. Closing it exits that process. Slint is built with `default-features = false` + only the winit software renderer: no femtovg/OpenGL, no accessibility/UIA and no Slint tray (the tray comes from `tray-icon`). Keep it that way unless the UI grows enough to need GPU rendering.
 
 ## Engine contract (easy to get wrong)
 
@@ -51,11 +51,11 @@ cargo build --release -p vime-gui
 
 ## Windows gotchas
 
-- `Settings.toggle_hotkey` is persisted and shown in the UI but **not wired**: `crates/vime-windows/src/hook.rs` hardcodes Alt+Z.
+- `Settings.toggle_hotkey` is persisted and applied by `vime_windows::apply_settings`; the daemon reloads it when the settings window saves. `hook.rs` maps it to `TOGGLE_HOTKEY` (Alt+Z or Ctrl+Shift).
 - Chromium browsers keep their address bar's inline autocompletion selected, so a plain Backspace deletes that suggestion instead of the character the engine wants to replace (`base` -> `baase`). With `Settings.fix_browser_omnibox` (default on) `hook.rs::replacement_plan` replaces such text with `Shift+Left` + text in a single edit; every other window keeps the plain backspace path. Detection is by foreground process image name (`CHROMIUM_BROWSERS`), cached per HWND/PID.
 - The hook ignores its own injected input via `LLKHF_INJECTED`. There is no debug logging (removed on privacy grounds); `VIME_DEBUG_ACCEPT_INJECTED=1` accepts only synthetic input tagged with `TEST_MARKER` (`0x56494D45`) for scripted testing.
-- The hook cancels the current word and passes keys through when Ctrl/Win is held or Vime's own window is foreground. A new backend should mirror this.
-- Closing the window hides to the tray; `--minimized` starts hidden. Tray, window icon, autostart (`HKCU\...\Run`) and global typing are Windows-only.
+- The hook cancels the current word and passes keys through when Ctrl/Win is held or Vime's own window is foreground. The settings window is a separate process, so "own" is detected by comparing the foreground process image path with the current executable (`is_own_foreground`), cached per HWND/PID. A new backend should mirror this.
+- Two processes per session: the daemon owns the hook, tray and `Local\` mutex/events; the settings window is short-lived. They share only `config.toml` (atomic temp-file + rename) plus named events in `vime-windows/src/ipc.rs` (`vime-config-changed`, `vime-settings-activate`, `vime-quit`). Closing the settings window exits that process; `--minimized`/`--daemon` starts the daemon hidden. Tray, window icon, autostart (`HKCU\...\Run`) and global typing are Windows-only.
 
 ## Conventions
 

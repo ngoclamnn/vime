@@ -1,4 +1,16 @@
 //! Vime settings application.
+//!
+//! This binary has two roles:
+//!
+//! * `--minimized` / `--daemon` starts the background daemon (global hook and
+//!   tray icon). It does not create a Slint window, so the UI toolkit, the
+//!   OpenGL context and the font cache stay out of the always-on footprint.
+//! * Anything else (the desktop shortcut, `--settings`) opens the settings
+//!   window. It is a short-lived process: closing the window exits it and the
+//!   daemon keeps running.
+//!
+//! The two processes talk through the config file plus a named event; see
+//! `vime_windows::ipc`.
 
 // A GUI app should not open a console window (it would steal focus at launch).
 #![cfg_attr(windows, windows_subsystem = "windows")]
@@ -12,21 +24,34 @@ use vime_config::{MacroEntry, Settings, ToggleHotkey, ToneStyle};
 use vime_core::{Engine, EngineConfig, Step};
 
 #[cfg(windows)]
-mod tray;
+mod daemon;
 
 slint::include_modules!();
 
 fn main() -> Result<(), slint::PlatformError> {
-    // Only one Vime at a time: the hook, the tray and the settings window
-    // belong to the first instance. A second launch tells the running one to
-    // show its settings window and exits quietly.
     #[cfg(windows)]
-    if !vime_windows::ensure_single_instance() {
-        // Started from the login entry the popup would be noise, not signal.
-        if !std::env::args().any(|arg| arg == "--minimized") {
-            vime_windows::signal_already_running();
-        }
+    if daemon::requested() {
+        daemon::run();
         return Ok(());
+    }
+
+    run_settings()
+}
+
+fn run_settings() -> Result<(), slint::PlatformError> {
+    #[cfg(windows)]
+    {
+        // Only one settings window: a second launch pokes the open one and
+        // exits quietly.
+        if !vime_windows::ensure_settings_instance() {
+            vime_windows::signal_settings_instance();
+            return Ok(());
+        }
+        // Opening the settings window also starts the input daemon when it is
+        // not running yet (fresh install, or after "Thoát Vime").
+        if !vime_windows::daemon_running() {
+            spawn_daemon();
+        }
     }
 
     let ui = AppWindow::new()?;
@@ -36,21 +61,14 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_config_path(vime_config::default_path().display().to_string().into());
     ui.set_backend_note(backend_note().into());
     sync_ui(&ui, &settings.borrow());
-    apply_backend(&settings.borrow());
     refresh_preview(&ui, &settings.borrow());
 
-    #[cfg(windows)]
-    {
-        // Keep the login entry pointing at the current executable.
-        if settings.borrow().autostart {
-            let _ = vime_windows::set_autostart(true);
-        }
-        start_backend();
-    }
-
-    // Closing the window keeps Vime running in the tray.
-    ui.window()
-        .on_close_requested(|| CloseRequestResponse::HideWindow);
+    // The settings window is a short-lived process: closing it frees the UI
+    // toolkit instead of hiding it into a tray this process does not own.
+    ui.window().on_close_requested(|| {
+        let _ = slint::quit_event_loop();
+        CloseRequestResponse::KeepWindowShown
+    });
 
     {
         let settings = settings.clone();
@@ -58,14 +76,9 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_toggle_enabled(move || {
             let Some(ui) = weak.upgrade() else { return };
             let enabled = ui.get_enabled();
-            let hotkey = settings.borrow().toggle_hotkey.label().to_string();
             settings.borrow_mut().enabled = enabled;
-            #[cfg(windows)]
-            {
-                vime_windows::VimeState::set_enabled(enabled);
-                crate::tray::update(enabled, &hotkey);
-            }
-            persist(&ui, &settings.borrow());
+            // The toggle is the new truth: do not adopt a stale disk value.
+            save_direct(&ui, &settings);
         });
     }
 
@@ -79,9 +92,8 @@ fn main() -> Result<(), slint::PlatformError> {
             } else {
                 ToneStyle::Traditional
             };
-            apply_backend(&settings.borrow());
             refresh_preview(&ui, &settings.borrow());
-            persist(&ui, &settings.borrow());
+            persist(&ui, &settings);
         });
     }
 
@@ -91,9 +103,8 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_auto_restore_changed(move |enabled| {
             let Some(ui) = weak.upgrade() else { return };
             settings.borrow_mut().auto_restore = enabled;
-            apply_backend(&settings.borrow());
             refresh_preview(&ui, &settings.borrow());
-            persist(&ui, &settings.borrow());
+            persist(&ui, &settings);
         });
     }
 
@@ -103,9 +114,8 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_restore_priority_changed(move |enabled| {
             let Some(ui) = weak.upgrade() else { return };
             settings.borrow_mut().restore_priority = enabled;
-            apply_backend(&settings.borrow());
             refresh_preview(&ui, &settings.borrow());
-            persist(&ui, &settings.borrow());
+            persist(&ui, &settings);
         });
     }
 
@@ -115,9 +125,8 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_macros_enabled_changed(move |enabled| {
             let Some(ui) = weak.upgrade() else { return };
             settings.borrow_mut().macros_enabled = enabled;
-            apply_backend(&settings.borrow());
             refresh_preview(&ui, &settings.borrow());
-            persist(&ui, &settings.borrow());
+            persist(&ui, &settings);
         });
     }
 
@@ -127,8 +136,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_fix_browser_omnibox_changed(move |enabled| {
             let Some(ui) = weak.upgrade() else { return };
             settings.borrow_mut().fix_browser_omnibox = enabled;
-            apply_backend(&settings.borrow());
-            persist(&ui, &settings.borrow());
+            persist(&ui, &settings);
         });
     }
 
@@ -145,7 +153,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_status_text(format!("Không đổi được khởi động cùng Windows: {err}").into());
                 return;
             }
-            persist(&ui, &settings.borrow());
+            persist(&ui, &settings);
         });
     }
 
@@ -160,10 +168,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ToggleHotkey::AltZ
             };
             settings.borrow_mut().toggle_hotkey = hotkey;
-            apply_backend(&settings.borrow());
-            #[cfg(windows)]
-            crate::tray::update(settings.borrow().enabled, hotkey.label());
-            persist(&ui, &settings.borrow());
+            persist(&ui, &settings);
         });
     }
 
@@ -172,15 +177,20 @@ fn main() -> Result<(), slint::PlatformError> {
         let weak = ui.as_weak();
         ui.on_macro_changed(move |index, trigger, replacement, enabled| {
             let Some(ui) = weak.upgrade() else { return };
-            let mut settings = settings.borrow_mut();
-            if let Some(entry) = settings.macros.get_mut(index as usize) {
-                entry.trigger = trigger.to_string();
-                entry.replacement = replacement.to_string();
-                entry.enabled = enabled;
+            {
+                let mut guard = settings.borrow_mut();
+                if let Some(entry) = guard.macros.get_mut(index as usize) {
+                    entry.trigger = trigger.to_string();
+                    entry.replacement = replacement.to_string();
+                    entry.enabled = enabled;
+                }
+                sync_macros(&ui, &guard);
+                refresh_preview(&ui, &guard);
             }
-            sync_macros(&ui, &settings);
-            apply_backend(&settings);
-            refresh_preview(&ui, &settings);
+            // Macro edits used to be applied live and only persisted by the
+            // "Lưu" button. Across processes the daemon can only read them
+            // from disk, so save quietly on every edit.
+            save_quietly(&ui, &settings);
         });
     }
 
@@ -189,14 +199,18 @@ fn main() -> Result<(), slint::PlatformError> {
         let weak = ui.as_weak();
         ui.on_add_macro(move || {
             let Some(ui) = weak.upgrade() else { return };
-            settings.borrow_mut().macros.push(MacroEntry {
-                trigger: String::new(),
-                replacement: String::new(),
-                enabled: true,
-                immediate: false,
-            });
-            sync_macros(&ui, &settings.borrow());
+            {
+                let mut guard = settings.borrow_mut();
+                guard.macros.push(MacroEntry {
+                    trigger: String::new(),
+                    replacement: String::new(),
+                    enabled: true,
+                    immediate: false,
+                });
+                sync_macros(&ui, &guard);
+            }
             ui.set_status_text("Đã thêm cụm gõ tắt".into());
+            save_quietly(&ui, &settings);
         });
     }
 
@@ -205,15 +219,17 @@ fn main() -> Result<(), slint::PlatformError> {
         let weak = ui.as_weak();
         ui.on_remove_macro(move |index| {
             let Some(ui) = weak.upgrade() else { return };
-            let mut settings = settings.borrow_mut();
-            let index = index as usize;
-            if index < settings.macros.len() {
-                settings.macros.remove(index);
+            {
+                let mut guard = settings.borrow_mut();
+                let index = index as usize;
+                if index < guard.macros.len() {
+                    guard.macros.remove(index);
+                }
+                sync_macros(&ui, &guard);
+                refresh_preview(&ui, &guard);
             }
-            sync_macros(&ui, &settings);
-            apply_backend(&settings);
-            refresh_preview(&ui, &settings);
             ui.set_status_text("Đã xoá cụm gõ tắt".into());
+            save_quietly(&ui, &settings);
         });
     }
 
@@ -232,10 +248,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let weak = ui.as_weak();
         ui.on_save_requested(move || {
             let Some(ui) = weak.upgrade() else { return };
-            match settings.borrow().save() {
-                Ok(()) => ui.set_status_text("Đã lưu cài đặt".into()),
-                Err(err) => ui.set_status_text(format!("Không lưu được: {err}").into()),
-            }
+            persist(&ui, &settings);
         });
     }
 
@@ -246,40 +259,88 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     #[cfg(windows)]
-    tray::install(&ui, settings.clone());
+    watch_activation(&ui);
 
+    ui.show()?;
     #[cfg(windows)]
-    {
-        // A second launch pings us through a named event: bring the settings
-        // window up so the user sees that Vime is already running.
-        let weak = ui.as_weak();
-        let timer = Box::leak(Box::new(slint::Timer::default()));
-        timer.start(
-            slint::TimerMode::Repeated,
-            std::time::Duration::from_millis(200),
-            move || {
-                if vime_windows::take_activation_request() {
-                    if let Some(ui) = weak.upgrade() {
-                        let _ = ui.show();
-                        ensure_window_icon();
-                    }
-                }
-            },
-        );
-    }
-
-    // Keep running in the tray when the window is closed: the close callback
-    // only hides it, and the event loop must not quit with the last window.
-    // Started from the login entry, Vime goes straight to the tray instead of
-    // popping the settings window in the user's face.
-    let start_hidden = std::env::args().any(|arg| arg == "--minimized");
-    if !start_hidden {
-        ui.show()?;
-        #[cfg(windows)]
-        ensure_window_icon();
-    }
+    ensure_window_icon();
     slint::run_event_loop_until_quit()?;
     Ok(())
+}
+
+/// Save the settings and ask the daemon to reload them.
+///
+/// Before writing, adopt the live on/off mode from disk when the tray changed
+/// it while this window was open; otherwise an unrelated save would revert the
+/// user's toggle.
+fn persist(ui: &AppWindow, settings: &Rc<RefCell<Settings>>) {
+    adopt_tray_toggle(ui, settings);
+    save_direct(ui, settings);
+}
+
+/// Save without touching the on/off mode (used right after toggling it).
+fn save_direct(ui: &AppWindow, settings: &Rc<RefCell<Settings>>) {
+    match settings.borrow().save() {
+        Ok(()) => ui.set_status_text("Đã lưu cài đặt".into()),
+        Err(err) => ui.set_status_text(format!("Không lưu được: {err}").into()),
+    }
+    notify_daemon();
+}
+
+/// Save without overwriting the status line (macro rows edit on every key).
+fn save_quietly(ui: &AppWindow, settings: &Rc<RefCell<Settings>>) {
+    adopt_tray_toggle(ui, settings);
+    if let Err(err) = settings.borrow().save() {
+        eprintln!("vime: could not save config: {err}");
+    }
+    notify_daemon();
+}
+
+fn adopt_tray_toggle(ui: &AppWindow, settings: &Rc<RefCell<Settings>>) {
+    let Ok(Some(disk)) = Settings::load() else {
+        return;
+    };
+    let mut settings = settings.borrow_mut();
+    if disk.enabled != settings.enabled {
+        settings.enabled = disk.enabled;
+        ui.set_enabled(disk.enabled);
+    }
+}
+
+fn notify_daemon() {
+    #[cfg(windows)]
+    vime_windows::signal_config_changed();
+}
+
+#[cfg(windows)]
+fn spawn_daemon() {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe).arg("--minimized").spawn();
+    }
+}
+
+#[cfg(windows)]
+fn watch_activation(ui: &AppWindow) {
+    // A second launch pings us through named events: bring the window up, or
+    // close with the daemon when the tray says "Thoát Vime".
+    let weak = ui.as_weak();
+    let timer = Box::leak(Box::new(slint::Timer::default()));
+    timer.start(
+        slint::TimerMode::Repeated,
+        std::time::Duration::from_millis(200),
+        move || {
+            if vime_windows::take_quit_request() {
+                let _ = slint::quit_event_loop();
+                return;
+            }
+            if vime_windows::take_settings_activation() {
+                if let Some(ui) = weak.upgrade() {
+                    let _ = ui.show();
+                    ensure_window_icon();
+                }
+            }
+        },
+    );
 }
 
 fn sync_ui(ui: &AppWindow, settings: &Settings) {
@@ -310,26 +371,6 @@ fn sync_macros(ui: &AppWindow, settings: &Settings) {
         })
         .collect();
     ui.set_macros(ModelRc::new(VecModel::from(rows)));
-}
-
-fn persist(ui: &AppWindow, settings: &Settings) {
-    match settings.save() {
-        Ok(()) => ui.set_status_text("Đã lưu cài đặt".into()),
-        Err(err) => ui.set_status_text(format!("Không lưu được: {err}").into()),
-    }
-}
-
-fn apply_backend(settings: &Settings) {
-    #[cfg(windows)]
-    {
-        vime_windows::set_config(settings.engine_config());
-        vime_windows::set_toggle_hotkey(settings.toggle_hotkey);
-        vime_windows::set_fix_browser_omnibox(settings.fix_browser_omnibox);
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = settings;
-    }
 }
 
 /// Run the engine over a typed string and return what a text field would show.
@@ -363,13 +404,6 @@ fn refresh_preview(ui: &AppWindow, settings: &Settings) {
     let input = ui.get_try_input();
     let output = preview(&settings.engine_config(), input.as_str());
     ui.set_try_output(output.into());
-}
-
-#[cfg(windows)]
-fn start_backend() {
-    // Install the hook on a dedicated thread with its own message loop; the
-    // main thread stays free for Slint.
-    std::thread::spawn(|| vime_windows::run());
 }
 
 /// The window handle only exists after the toolkit mapped the window, so poll
