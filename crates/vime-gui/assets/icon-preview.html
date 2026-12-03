@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Xem trước icon Vime</title>
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; background: #161618; color: #eee; }
+  .row { display: flex; gap: 64px; justify-content: center; padding: 48px 0 8px; }
+  figure { text-align: center; margin: 0; }
+  img { width: 224px; height: 224px; display: block; }
+  figcaption { margin-top: 12px; color: #bbb; font-size: 14px; }
+  hr { border: none; border-top: 1px dashed #555; margin: 24px 64px; }
+  .tray { display: flex; gap: 16px; align-items: center; justify-content: center; padding: 8px 0 40px; }
+  .light { background: #f2f1ec; padding: 12px 16px; border-radius: 10px; }
+  .dark  { background: #2a2a2c; padding: 12px 16px; border-radius: 10px; }
+  .tray img { width: 32px; height: 32px; }
+</style>
+</head>
+<body>
+  <div class="row">
+    <figure>
+      <img src="vime-icon.png" alt="Bật">
+      <figcaption>Tiếng Việt bật</figcaption>
+    </figure>
+    <figure>
+      <img src="vime-icon-en.png" alt="Tắt">
+      <figcaption>Tiếng Việt tắt</figcaption>
+    </figure>
+  </div>
+  <hr>
+  <div class="tray">
+    <div class="light">
+      <img src="vime-mark.png" style="display:none">
+      <img src="tray-vi.png" alt="Tray bật">
+      <img src="tray-en.png" alt="Tray tắt">
+    </div>
+    <div class="dark">
+      <img src="tray-vi.png" alt="Tray bật">
+      <img src="tray-en.png" alt="Tray tắt">
+    </div>
+  </div>
+</body>
+</html>

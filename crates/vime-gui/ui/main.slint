@@ -13,15 +13,17 @@ export struct MacroRow {
 }
 
 // ---------------------------------------------------------------------------
-// Palette
+// Palette (red identity: the icon, toggles, primary actions and focus rings
+// all use the same accent, so red stays the dominant colour)
 // ---------------------------------------------------------------------------
-// bg            #F5F6FA
+// bg            #F8F5F6
 // card          #FFFFFF
-// border        #E6E8F0
-// text          #16192B
-// muted         #6B7280
-// accent        #4F46E5
-// accent-soft   #EEF0FF
+// border        #EBE3E4
+// text          #1C1618
+// muted         #6E6467
+// accent        #DC2626
+// accent-soft   #FDEEEE
+// accent-strong #B91C1C
 
 component Toggle inherits Rectangle {
     in-out property <bool> checked: false;
@@ -30,8 +32,14 @@ component Toggle inherits Rectangle {
     width: 38px;
     height: 22px;
     border-radius: 11px;
-    background: checked ? #4F46E5 : #D3D7E1;
+    background: checked ? #DC2626 : #D8D3D5;
     animate background { duration: 140ms; }
+
+    states [
+        hover when mouse.has-hover : {
+            background: checked ? #C81E1E : #CBC5C7;
+        }
+    ]
 
     Rectangle {
         width: 16px;
@@ -46,11 +54,12 @@ component Toggle inherits Rectangle {
         drop-shadow-offset-y: 1px;
     }
 
-    TouchArea {
-        clicked => {
-            root.checked = !root.checked;
-            root.toggled(root.checked);
-        }
+    mouse := TouchArea {
+        mouse-cursor: pointer;
+        // Do not assign `checked` here: the parent owns the value. A local
+        // assignment would break the binding and the switch would stop
+        // following the model after the first click.
+        clicked => { root.toggled(!root.checked); }
     }
 }
 
@@ -63,12 +72,12 @@ component SegmentedButton inherits Rectangle {
     border-radius: 6px;
     background: active ? white : transparent;
     drop-shadow-blur: active ? 4px : 0px;
-    drop-shadow-color: #16192B1A;
+    drop-shadow-color: #1C16181A;
     drop-shadow-offset-y: active ? 1px : 0px;
 
     Text {
         text: root.label;
-        color: root.active ? #16192B : #6B7280;
+        color: root.active ? #B91C1C : #6E6467;
         font-size: 12px;
         font-weight: root.active ? 600 : 400;
         horizontal-alignment: center;
@@ -76,6 +85,7 @@ component SegmentedButton inherits Rectangle {
     }
 
     TouchArea {
+        mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
 }
@@ -88,7 +98,7 @@ component Segmented inherits Rectangle {
 
     height: 32px;
     border-radius: 8px;
-    background: #EFF1F6;
+    background: #F2EDEE;
 
     HorizontalLayout {
         padding: 3px;
@@ -111,21 +121,21 @@ component ActionButton inherits Rectangle {
     height: 30px;
     border-radius: 7px;
     border-width: 1px;
-    border-color: primary ? #4F46E5 : (danger ? #F3D3D3 : #E1E4EC);
-    background: primary ? #4F46E5 : (danger ? #FEF4F4 : white);
+    border-color: primary ? #DC2626 : (danger ? #F3D3D3 : #E6DEDF);
+    background: primary ? #DC2626 : (danger ? #FEF4F4 : white);
 
     states [
         hover when mouse.has-hover && !primary : {
-            background: danger ? #FDECEC : #F7F8FB;
+            background: danger ? #FDECEC : #FAF6F7;
         }
         pressed when mouse.pressed && primary : {
-            background: #4338CA;
+            background: #B91C1C;
         }
     ]
 
     Text {
         text: root.label;
-        color: root.primary ? white : (root.danger ? #B42318 : #16192B);
+        color: root.primary ? white : (root.danger ? #B42318 : #1C1618);
         font-size: 12px;
         font-weight: 600;
         horizontal-alignment: center;
@@ -133,6 +143,7 @@ component ActionButton inherits Rectangle {
     }
 
     mouse := TouchArea {
+        mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
 }
@@ -147,19 +158,20 @@ component IconButton inherits Rectangle {
     background: transparent;
 
     states [
-        hover when mouse.has-hover : { background: #FDECEC; }
+        hover when mouse.has-hover : { background: #FDEEEE; }
     ]
 
     Text {
         text: root.glyph;
         font-family: "Segoe MDL2 Assets";
-        color: #B42318;
+        color: #DC2626;
         font-size: 11px;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
 
     mouse := TouchArea {
+        mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
 }
@@ -174,8 +186,8 @@ component TextField inherits Rectangle {
     height: 34px;
     border-radius: 7px;
     border-width: 1px;
-    border-color: has-focus ? #4F46E5 : #E1E4EC;
-    background: has-focus ? white : #FBFBFD;
+    border-color: has-focus ? #DC2626 : #E6DEDF;
+    background: has-focus ? white : #FCFAFB;
 
     focus := TextInput {
         x: 10px;
@@ -183,7 +195,7 @@ component TextField inherits Rectangle {
         height: parent.height;
         vertical-alignment: center;
         font-size: root.font-size;
-        color: #16192B;
+        color: #1C1618;
         single-line: true;
         text: root.text;
         edited => {
@@ -198,7 +210,7 @@ component TextField inherits Rectangle {
         height: parent.height;
         text: root.placeholder;
         font-size: root.font-size;
-        color: #A3A9BC;
+        color: #B0A5A7;
         vertical-alignment: center;
     }
 }
@@ -231,13 +243,13 @@ component SwitchRow inherits Rectangle {
                 text: root.title;
                 font-size: 13px;
                 font-weight: 600;
-                color: #16192B;
+                color: #1C1618;
             }
             Text {
                 visible: root.caption != "";
                 text: root.caption;
                 font-size: 11px;
-                color: #6B7280;
+                color: #6E6467;
                 wrap: word-wrap;
             }
         }
@@ -247,7 +259,8 @@ component SwitchRow inherits Rectangle {
             Toggle {
                 checked: root.checked;
                 toggled(v) => {
-                    root.checked = v;
+                    // The owner of `checked` updates it; assigning it here would
+                    // break the binding from the settings model.
                     root.toggled(v);
                 }
             }
@@ -263,7 +276,7 @@ component Divider inherits Rectangle {
         x: 14px;
         width: parent.width - 28px;
         height: 1px;
-        background: #EDEFF4;
+        background: #F0E9EA;
     }
 }
 
@@ -274,8 +287,10 @@ component Divider inherits Rectangle {
 export component AppWindow inherits Window {
     title: "Vime — Bộ gõ tiếng Việt";
     width: 520px;
-    height: 520px;
-    background: #F5F6FA;
+    // Tall enough that the whole "Chung" card (including "Thử gõ") fits
+    // without scrolling on a normal display.
+    height: 570px;
+    background: #F8F5F6;
     default-font-family: "Segoe UI";
     default-font-size: 13px;
 
@@ -332,14 +347,14 @@ export component AppWindow inherits Window {
                     Image {
                         width: 26px;
                         height: 26px;
-                        source: @image-url("../assets/vime-icon.png");
+                        source: @image-url("../assets/vime-mark.png");
                         image-fit: contain;
                     }
                 }
 
                 Text {
                     text: "Vime";
-                    color: #16192B;
+                    color: #1C1618;
                     font-size: 16px;
                     font-weight: 700;
                     vertical-alignment: center;
@@ -347,7 +362,7 @@ export component AppWindow inherits Window {
 
                 Text {
                     text: "Bộ gõ tiếng Việt";
-                    color: #8A90A6;
+                    color: #8B7F82;
                     font-size: 11px;
                     vertical-alignment: center;
                 }
@@ -356,45 +371,64 @@ export component AppWindow inherits Window {
 
                 VerticalLayout {
                     alignment: center;
+                    horizontal-stretch: 0;
+
+                    // Master on/off. A label next to a real switch: the old
+                    // tappable pill read as a status light, not as a control.
                     Rectangle {
-                        height: 30px;
-                        width: 128px;
-                        border-radius: 15px;
-                        background: root.enabled ? #EEF0FF : #F1F2F6;
-                        border-width: 1px;
-                        border-color: root.enabled ? #CBD0FF : #DDE1EA;
+                        height: 32px;
+                        border-radius: 8px;
+                        background: transparent;
 
                         states [
-                            hover when mouse.has-hover : {
-                                background: root.enabled ? #E4E7FF : #E9EBF1;
-                            }
+                            hover when area.has-hover : { background: #FDEEEE; }
                         ]
 
-                        HorizontalLayout {
-                            padding-left: 11px;
-                            padding-right: 11px;
-                            spacing: 7px;
-
-                            Rectangle {
-                                width: 8px;
-                                height: 8px;
-                                border-radius: 4px;
-                                background: root.enabled ? #22C55E : #94A3B8;
-                                y: (parent.height - self.height) / 2;
-                            }
-                            Text {
-                                text: root.enabled ? "Tiếng Việt" : "English";
-                                color: root.enabled ? #3730A3 : #475569;
-                                font-size: 12px;
-                                font-weight: 600;
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        mouse := TouchArea {
+                        // Sits behind the content so the whole label toggles.
+                        area := TouchArea {
+                            mouse-cursor: pointer;
                             clicked => {
                                 root.enabled = !root.enabled;
                                 root.toggle-enabled();
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 10px;
+
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 0;
+                                spacing: 0px;
+
+                                Text {
+                                    text: "Gõ tiếng Việt";
+                                    color: #1C1618;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: root.enabled ? "Đang bật" : "Đang tắt";
+                                    color: root.enabled ? #B91C1C : #8B7F82;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                Toggle {
+                                    checked: root.enabled;
+                                    toggled(v) => {
+                                        // Update the model; the switch follows
+                                        // it through the binding above.
+                                        root.enabled = v;
+                                        root.toggle-enabled();
+                                    }
+                                }
                             }
                         }
                     }
@@ -402,7 +436,8 @@ export component AppWindow inherits Window {
             }
         }
 
-        Rectangle { height: 1px; background: #E6E8F0; }
+        // Brand bar: keeps the red identity visible even when nothing is focused.
+        Rectangle { height: 2px; background: #DC2626; }
 
         // ----------------------------------------------------------------
         // Content
@@ -441,9 +476,9 @@ export component AppWindow inherits Window {
                         border-radius: 12px;
                         background: white;
                         border-width: 1px;
-                        border-color: #E6E8F0;
+                        border-color: #EBE3E4;
                         drop-shadow-blur: 8px;
-                        drop-shadow-color: #16192B0A;
+                        drop-shadow-color: #1C16180A;
                         drop-shadow-offset-y: 2px;
 
                         VerticalLayout {
@@ -466,12 +501,12 @@ export component AppWindow inherits Window {
                                         text: "Kiểu đặt dấu";
                                         font-size: 13px;
                                         font-weight: 600;
-                                        color: #16192B;
+                                        color: #1C1618;
                                     }
                                     Text {
                                         text: "Áp dụng cho vần mở như oa, oe, uy.";
                                         font-size: 11px;
-                                        color: #6B7280;
+                                        color: #6E6467;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -555,19 +590,19 @@ export component AppWindow inherits Window {
                                         text: "Thử gõ";
                                         font-size: 13px;
                                         font-weight: 600;
-                                        color: #16192B;
+                                        color: #1C1618;
                                         vertical-alignment: center;
                                     }
                                     Rectangle {
                                         width: 44px;
                                         height: 18px;
                                         border-radius: 5px;
-                                        background: #EEF0FF;
+                                        background: #FDEEEE;
                                         Text {
                                             text: "Telex";
                                             font-size: 10px;
                                             font-weight: 600;
-                                            color: #4F46E5;
+                                            color: #DC2626;
                                             horizontal-alignment: center;
                                             vertical-alignment: center;
                                         }
@@ -578,7 +613,7 @@ export component AppWindow inherits Window {
                                     Text {
                                         text: "ví dụ: vieejt";
                                         font-size: 11px;
-                                        color: #A3A9BC;
+                                        color: #B0A5A7;
                                         vertical-alignment: center;
                                     }
                                 }
@@ -599,7 +634,7 @@ export component AppWindow inherits Window {
 
                                     Text {
                                         text: "→";
-                                        color: #4F46E5;
+                                        color: #DC2626;
                                         font-size: 14px;
                                         font-weight: 600;
                                         vertical-alignment: center;
@@ -609,9 +644,9 @@ export component AppWindow inherits Window {
                                         horizontal-stretch: 1;
                                         height: 34px;
                                         border-radius: 7px;
-                                        background: #F7F8FC;
+                                        background: #FAF6F7;
                                         border-width: 1px;
-                                        border-color: #EDEFF6;
+                                        border-color: #F1EAEB;
 
                                         Text {
                                             x: 10px;
@@ -620,7 +655,7 @@ export component AppWindow inherits Window {
                                             text: root.try-output == "" ? "Kết quả hiện ở đây…" : root.try-output;
                                             font-size: 16px;
                                             font-weight: 600;
-                                            color: root.try-output == "" ? #A3A9BC : #16192B;
+                                            color: root.try-output == "" ? #B0A5A7 : #1C1618;
                                             vertical-alignment: center;
                                             overflow: elide;
                                         }
@@ -646,9 +681,9 @@ export component AppWindow inherits Window {
                         border-radius: 12px;
                         background: white;
                         border-width: 1px;
-                        border-color: #E6E8F0;
+                        border-color: #EBE3E4;
                         drop-shadow-blur: 8px;
-                        drop-shadow-color: #16192B0A;
+                        drop-shadow-color: #1C16180A;
                         drop-shadow-offset-y: 2px;
 
                         VerticalLayout {
@@ -662,16 +697,17 @@ export component AppWindow inherits Window {
                                     text: root.macros.length + " cụm gõ tắt";
                                     font-size: 12px;
                                     font-weight: 600;
-                                    color: #6B7280;
+                                    color: #6E6467;
                                     vertical-alignment: center;
                                 }
 
                                 Rectangle { horizontal-stretch: 1; }
 
                                 ActionButton {
-                                    label: "+ Thêm cụm";
+                                    label: "+ Thêm";
                                     primary: true;
-                                    width: 96px;
+                                    width: 72px;
+                                    height: 26px;
                                     clicked => { root.add-macro(); }
                                 }
                             }
@@ -681,18 +717,18 @@ export component AppWindow inherits Window {
                                 padding-left: 2px;
                                 padding-right: 2px;
 
-                                Text { text: "Viết tắt"; width: 116px; font-size: 10px; font-weight: 700; color: #8A90A6; }
-                                Text { text: "Thay bằng"; horizontal-stretch: 1; font-size: 10px; font-weight: 700; color: #8A90A6; }
-                                Text { text: "Bật"; width: 38px; font-size: 10px; font-weight: 700; color: #8A90A6; horizontal-alignment: center; }
+                                Text { text: "Viết tắt"; width: 116px; font-size: 10px; font-weight: 700; color: #8B7F82; }
+                                Text { text: "Thay bằng"; horizontal-stretch: 1; font-size: 10px; font-weight: 700; color: #8B7F82; }
+                                Text { text: "Bật"; width: 38px; font-size: 10px; font-weight: 700; color: #8B7F82; horizontal-alignment: center; }
                                 Rectangle { width: 26px; }
                             }
 
                             if root.macros.length == 0 : Rectangle {
                                 height: 84px;
                                 border-radius: 8px;
-                                background: #F9FAFD;
+                                background: #FBF7F8;
                                 border-width: 1px;
-                                border-color: #EDEFF6;
+                                border-color: #F1EAEB;
 
                                 VerticalLayout {
                                     alignment: center;
@@ -701,13 +737,13 @@ export component AppWindow inherits Window {
                                         text: "Chưa có cụm gõ tắt nào";
                                         font-size: 13px;
                                         font-weight: 600;
-                                        color: #16192B;
+                                        color: #1C1618;
                                         horizontal-alignment: center;
                                     }
                                     Text {
-                                        text: "Nhấn “+ Thêm cụm” để tạo cụm đầu tiên.";
+                                        text: "Nhấn “+ Thêm” để tạo cụm đầu tiên.";
                                         font-size: 11px;
-                                        color: #6B7280;
+                                        color: #6E6467;
                                         horizontal-alignment: center;
                                     }
                                 }
@@ -758,7 +794,7 @@ export component AppWindow inherits Window {
                     Text {
                         text: "Mặc định: vn → Việt Nam, hcm → Hồ Chí Minh, ko → không, dc → được, ng → người, sđt → số điện thoại.";
                         font-size: 10px;
-                        color: #8A90A6;
+                        color: #8B7F82;
                         wrap: word-wrap;
                     }
 
@@ -778,9 +814,9 @@ export component AppWindow inherits Window {
                         border-radius: 12px;
                         background: white;
                         border-width: 1px;
-                        border-color: #E6E8F0;
+                        border-color: #EBE3E4;
                         drop-shadow-blur: 8px;
-                        drop-shadow-color: #16192B0A;
+                        drop-shadow-color: #1C16180A;
                         drop-shadow-offset-y: 2px;
 
                         VerticalLayout {
@@ -816,12 +852,12 @@ export component AppWindow inherits Window {
                                         text: "Phím tắt chuyển chế độ";
                                         font-size: 13px;
                                         font-weight: 600;
-                                        color: #16192B;
+                                        color: #1C1618;
                                     }
                                     Text {
                                         text: "Ctrl + Shift trái hoặc Alt + Z để bật/tắt gõ tiếng Việt.";
                                         font-size: 11px;
-                                        color: #6B7280;
+                                        color: #6E6467;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -859,12 +895,12 @@ export component AppWindow inherits Window {
                                         text: "Tệp cấu hình";
                                         font-size: 13px;
                                         font-weight: 600;
-                                        color: #16192B;
+                                        color: #1C1618;
                                     }
                                     Text {
                                         text: root.config-path;
                                         font-size: 11px;
-                                        color: #475569;
+                                        color: #5A5052;
                                         wrap: word-wrap;
                                         overflow: elide;
                                     }
@@ -888,13 +924,13 @@ export component AppWindow inherits Window {
                         Text {
                             text: "Vime " + root.version + " · MIT";
                             font-size: 10px;
-                            color: #6B7280;
+                            color: #6E6467;
                             wrap: word-wrap;
                         }
                         Text {
                             text: root.backend-note;
                             font-size: 10px;
-                            color: #A3A9BC;
+                            color: #B0A5A7;
                             wrap: word-wrap;
                         }
                     }
@@ -915,14 +951,14 @@ export component AppWindow inherits Window {
 
                     Text {
                         text: "●";
-                        color: root.enabled ? #22C55E : #94A3B8;
+                        color: root.enabled ? #DC2626 : #A79FA1;
                         font-size: 9px;
                         vertical-alignment: center;
                     }
                     Text {
                         text: root.status-text;
                         font-size: 11px;
-                        color: #6B7280;
+                        color: #6E6467;
                         vertical-alignment: center;
                         overflow: elide;
                     }

@@ -5,11 +5,25 @@
 # large bitmap).
 #
 #   powershell -ExecutionPolicy Bypass -File generate-icons.ps1
+#
+# Design: a bold letter V with round caps and a round vertex, split into two
+# tones along the left stem - the lit side in Vime red, the shaded side in a
+# deeper red. The app icon puts that V on a warm off-white rounded square; the
+# tray and the settings window header use the same V in white on a solid
+# rounded badge (red while Vietnamese is on, grey while it is off).
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
 $outDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+
+$RED       = [System.Drawing.Color]::FromArgb(255, 229, 53, 47)   # lit side of the V
+$RED_DARK  = [System.Drawing.Color]::FromArgb(255, 168, 35, 28)   # shaded side of the V
+$PALE      = [System.Drawing.Color]::FromArgb(255, 251, 240, 239) # plate behind the V
+$GREY      = [System.Drawing.Color]::FromArgb(255, 158, 157, 152) # off: lit side
+$GREY_DARK = [System.Drawing.Color]::FromArgb(255, 112, 111, 107) # off: shaded side
+$PLATE_GREY= [System.Drawing.Color]::FromArgb(255, 236, 235, 232) # off: plate
+$WHITE     = [System.Drawing.Color]::FromArgb(255, 255, 255, 255)
 
 function New-RoundedRectPath([single]$x, [single]$y, [single]$w, [single]$h, [single]$r) {
     $p = New-Object System.Drawing.Drawing2D.GraphicsPath
@@ -22,43 +36,19 @@ function New-RoundedRectPath([single]$x, [single]$y, [single]$w, [single]$h, [si
     return $p
 }
 
-# Draw one icon at the given size. `style` picks the palette:
-# 'app' is the flat indigo V badge used for the app icon and the VI tray state,
-# 'app-off' is the same badge in slate gray for the EN tray state.
-# Rendering is supersampled 4x for smooth edges.
-function New-Icon([int]$size, [string]$style) {
-    $scale = [Math]::Max($size * 4, 128)
-    $bmp = New-Object System.Drawing.Bitmap($scale, $scale, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+# A transparent canvas with smooth edges. The caller supersamples and scales
+# down afterwards, so every size is drawn from scratch, never resampled.
+function New-Canvas([single]$size) {
+    $bmp = New-Object System.Drawing.Bitmap([int]$size, [int]$size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
     $g.Clear([System.Drawing.Color]::Transparent)
+    return @($bmp, $g)
+}
 
-    $bg = if ($style -eq 'app-off') { [System.Drawing.Color]::FromArgb(255, 148, 163, 184) }
-          else { [System.Drawing.Color]::FromArgb(255, 79, 70, 229) }
-
-    # Flat badge, no gradient or sheen: the cleanest read at tray sizes.
-    $shape = New-RoundedRectPath 0 0 $scale $scale ($scale * 0.27)
-    $brush = New-Object System.Drawing.SolidBrush($bg)
-    $g.FillPath($brush, $shape)
-
-    # Bold geometric letter filling most of the badge: always a V.
-    $vPen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, [single]($scale * 0.155))
-    $vPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
-    $vPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-    $vPen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
-    $points = @(
-        (New-Object System.Drawing.PointF([single]($scale * 0.280), [single]($scale * 0.310))),
-        (New-Object System.Drawing.PointF([single]($scale * 0.500), [single]($scale * 0.720))),
-        (New-Object System.Drawing.PointF([single]($scale * 0.720), [single]($scale * 0.310)))
-    )
-    $g.DrawLines($vPen, $points)
-    $vPen.Dispose()
-
-    $brush.Dispose(); $shape.Dispose(); $g.Dispose()
-
-    if ($scale -eq $size) { return $bmp }
-
+function Scale-Down([System.Drawing.Bitmap]$bmp, [int]$size) {
     $target = New-Object System.Drawing.Bitmap($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $tg = [System.Drawing.Graphics]::FromImage($target)
     $tg.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceCopy
@@ -68,6 +58,76 @@ function New-Icon([int]$size, [string]$style) {
     $tg.DrawImage($bmp, 0, 0, $size, $size)
     $tg.Dispose(); $bmp.Dispose()
     return $target
+}
+
+function Fill-RoundRect($g, [single]$x, [single]$y, [single]$w, [single]$h, [single]$r, [System.Drawing.Color]$color) {
+    $p = New-RoundedRectPath $x $y $w $h $r
+    $b = New-Object System.Drawing.SolidBrush($color)
+    $g.FillPath($b, $p)
+    $b.Dispose(); $p.Dispose()
+}
+
+# The letter V: a thick polyline with round caps and a round join, so both
+# tops and the vertex are rounded. The whole letter is painted in the shaded
+# tone, then the left stem is painted again in the lit tone, which leaves the
+# diagonal split between the two.
+function Draw-LetterV($g, [single]$s, [single]$x0, [single]$y0, [single]$x1, [single]$y1, [single]$xv, [single]$yv, [single]$stroke, [System.Drawing.Color]$lit, [System.Drawing.Color]$shade) {
+    $pen = New-Object System.Drawing.Pen($shade, $stroke)
+    $pen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
+    $pen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
+    $pen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
+    $g.DrawLines($pen, @(
+        (New-Object System.Drawing.PointF($x0, $y0)),
+        (New-Object System.Drawing.PointF($xv, $yv)),
+        (New-Object System.Drawing.PointF($x1, $y1))))
+    $pen.Dispose()
+
+    $pen2 = New-Object System.Drawing.Pen($lit, $stroke)
+    $pen2.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
+    $pen2.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
+    $pen2.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
+    $g.DrawLines($pen2, @(
+        (New-Object System.Drawing.PointF($x0, $y0)),
+        (New-Object System.Drawing.PointF($xv, $yv))))
+    $pen2.Dispose()
+}
+
+# The app icon: the two-tone V on a warm off-white rounded square.
+#   state 'vi' -> Vietnamese on: red V.
+#   state 'en' -> Vietnamese off: grey V on a grey plate.
+function New-AppIcon([int]$size, [string]$state) {
+    $s = [single]($size * 4)
+    $cv = New-Canvas $s
+    $bmp = $cv[0]; $g = $cv[1]
+
+    if ($state -eq 'en') {
+        $plate = $PLATE_GREY; $lit = $GREY; $shade = $GREY_DARK
+    } else {
+        $plate = $PALE; $lit = $RED; $shade = $RED_DARK
+    }
+
+    Fill-RoundRect $g 0 0 $s $s ([single]($s * 0.235)) $plate
+    Draw-LetterV $g $s ([single]($s * 0.225)) ([single]($s * 0.175)) ([single]($s * 0.775)) ([single]($s * 0.175)) ([single]($s * 0.520)) ([single]($s * 0.815)) ([single]($s * 0.185)) $lit $shade
+
+    $g.Dispose()
+    if ($s -eq $size) { return $bmp }
+    return Scale-Down $bmp $size
+}
+
+# The badge: a solid rounded square with the V in white. Used for the tray
+# and for the settings window header.
+function New-BadgeIcon([int]$size, [string]$state) {
+    $s = [single]($size * 4)
+    $cv = New-Canvas $s
+    $bmp = $cv[0]; $g = $cv[1]
+
+    $bg = if ($state -eq 'en') { $GREY } else { $RED }
+    Fill-RoundRect $g 0 0 $s $s ([single]($s * 0.235)) $bg
+    Draw-LetterV $g $s ([single]($s * 0.265)) ([single]($s * 0.255)) ([single]($s * 0.735)) ([single]($s * 0.255)) ([single]($s * 0.520)) ([single]($s * 0.760)) ([single]($s * 0.150)) $WHITE $WHITE
+
+    $g.Dispose()
+    if ($s -eq $size) { return $bmp }
+    return Scale-Down $bmp $size
 }
 
 function Get-PngBytes([System.Drawing.Bitmap]$bmp) {
@@ -133,7 +193,7 @@ function Write-Ico([string]$path, $items) {
 function Save-Rgba([System.Drawing.Bitmap]$bmp, [string]$path) {
     $rect = New-Object System.Drawing.Rectangle(0, 0, $bmp.Width, $bmp.Height)
     $data = $bmp.LockBits($rect, [System.Drawing.Imaging.ImageLockMode]::ReadOnly, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-    $bytes = New-Object byte[] ($data.Stride * $bmp.Height)
+    $bytes = New-Object byte[] ($data.Stride * $data.Height)
     [System.Runtime.InteropServices.Marshal]::Copy($data.Scan0, $bytes, 0, $bytes.Length)
     $bmp.UnlockBits($data)
 
@@ -151,10 +211,12 @@ function Save-Rgba([System.Drawing.Bitmap]$bmp, [string]$path) {
     [System.IO.File]::WriteAllBytes($path, $rgba)
 }
 
+# The letter V keeps its shape at every size, so the app icon is the same
+# design from 16 px up to 256 px.
 $icoSizes = 16, 20, 24, 32, 48, 64, 128, 256
 $items = @()
 foreach ($s in $icoSizes) {
-    $bmp = New-Icon $s 'app'
+    $bmp = New-AppIcon $s 'vi'
     $payload = Get-DibBytes $bmp
     $items += @{ Size = $s; Bytes = $payload }
     if ($s -eq 256) { $bmp.Save((Join-Path $outDir 'vime-icon.png'), [System.Drawing.Imaging.ImageFormat]::Png) }
@@ -162,12 +224,30 @@ foreach ($s in $icoSizes) {
 }
 Write-Ico (Join-Path $outDir 'vime.ico') $items
 
-$tray = New-Icon 32 'app'
+# The mark, used where the app icon would be too big: the settings window
+# header.
+$mark = New-BadgeIcon 256 'vi'
+$mark.Save((Join-Path $outDir 'vime-mark.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+$mark.Dispose()
+
+# The app icon in its off state (grey V), kept next to the Vietnamese one so
+# both states of the design live in the repo.
+$appEn = New-AppIcon 256 'en'
+$appEn.Save((Join-Path $outDir 'vime-icon-en.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+$appEn.Dispose()
+
+# The tray shows the badge: a red badge with a white V while Vietnamese is on,
+# a grey badge with a white V while it is off. The same pair works on light
+# and dark taskbars, so one set is enough. The 32 px PNG copies are only for
+# icon-preview.html; the daemon embeds the .rgba files.
+$tray = New-BadgeIcon 32 'vi'
 Save-Rgba $tray (Join-Path $outDir 'tray-vi.rgba')
+$tray.Save((Join-Path $outDir 'tray-vi.png'), [System.Drawing.Imaging.ImageFormat]::Png)
 $tray.Dispose()
 
-$trayOff = New-Icon 32 'app-off'
+$trayOff = New-BadgeIcon 32 'en'
 Save-Rgba $trayOff (Join-Path $outDir 'tray-en.rgba')
+$trayOff.Save((Join-Path $outDir 'tray-en.png'), [System.Drawing.Imaging.ImageFormat]::Png)
 $trayOff.Dispose()
 
 "icons written to $outDir"
