@@ -82,6 +82,13 @@ fn run_settings() -> Result<(), slint::PlatformError> {
         });
     }
 
+    ui.on_minimize_requested(|| {
+        // The frameless window has no system caption button, so the one
+        // drawn in the header has to reach the Win32 window itself.
+        #[cfg(windows)]
+        vime_windows::minimize_window();
+    });
+
     {
         let settings = settings.clone();
         let weak = ui.as_weak();
@@ -264,6 +271,8 @@ fn run_settings() -> Result<(), slint::PlatformError> {
     ui.show()?;
     #[cfg(windows)]
     ensure_window_icon();
+    #[cfg(windows)]
+    ensure_window_chrome();
     slint::run_event_loop_until_quit()?;
     Ok(())
 }
@@ -414,6 +423,20 @@ pub(crate) fn ensure_window_icon() {
         for _ in 0..20 {
             std::thread::sleep(std::time::Duration::from_millis(150));
             if vime_windows::apply_window_icon() {
+                break;
+            }
+        }
+    });
+}
+
+/// Windows 11 rounds the corners of framed windows; a window that draws its
+/// own title bar has to ask DWM for it once the handle exists.
+#[cfg(windows)]
+pub(crate) fn ensure_window_chrome() {
+    std::thread::spawn(|| {
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            if vime_windows::apply_window_chrome() {
                 break;
             }
         }

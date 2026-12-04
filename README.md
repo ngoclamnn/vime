@@ -99,6 +99,7 @@ cargo build --release -p vime-gui
 - Nhấp trái vào icon khay: chuyển giữa tiếng Việt và tiếng Anh (icon đổi giữa badge đỏ và badge xám).
 - Nhấp phải vào icon khay: menu **Mở cài đặt** và **Thoát Vime**.
 - Đóng cửa sổ (X) thoát tiến trình cài đặt; daemon vẫn chạy trong khay và gõ được. Thoát hẳn bằng menu khay.
+- Cửa sổ cài đặt không có thanh tiêu đề của Windows (frameless): dải đầu màu vàng chính là title bar, có nút thu nhỏ/đóng vẽ sẵn và kéo được để di chuyển cửa sổ. Bốn góc cửa sổ được bo tròn và viền hairline theo đúng chuẩn Windows 11.
 - Bật “Khởi động cùng Windows” trong tab Hệ thống: Vime thêm mục vào `HKCU\...\Run` và khởi động daemon nền (`--minimized`).
 - Có thể cross-compile từ Linux nếu có `mingw-w64` (`cargo build --target x86_64-pc-windows-gnu`).
 - Icon ứng dụng/khay được vẽ lại bằng `crates/vime-gui/assets/generate-icons.ps1` (xuất `vime.ico`, `vime-icon.png`, `vime-icon-en.png`, `vime-mark.png`, `tray-vi.rgba`, `tray-en.rgba`). `build.rs` nhúng `vime.ico` vào `.exe` qua `winresource`. Thiết kế là chữ `V` bo tròn, chia hai tông theo nét trái (nửa sáng vàng, nửa tối hổ phách), đặt trên ô bo góc đỏ có gradient chéo (sáng ở góc trên-trái, đậm ở góc dưới-phải). Icon khay và đầu cửa sổ cài đặt dùng badge nhỏ hơn cùng kiểu. Khi tắt tiếng Việt, toàn bộ icon chuyển sang tông xám.

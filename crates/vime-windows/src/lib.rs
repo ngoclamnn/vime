@@ -23,6 +23,8 @@ mod icon;
 mod ipc;
 #[cfg(windows)]
 mod message_loop;
+#[cfg(windows)]
+mod window;
 
 #[cfg(windows)]
 pub use autostart::set_autostart;
@@ -43,6 +45,8 @@ pub use ipc::{
 };
 #[cfg(windows)]
 pub use message_loop::{quit_message_loop, run_message_loop};
+#[cfg(windows)]
+pub use window::{apply_window_chrome, minimize_window};
 
 /// No-op on other platforms; keeps the GUI platform-independent.
 #[cfg(not(windows))]
@@ -57,6 +61,18 @@ pub fn set_dpi_awareness() {}
 /// No-op on other platforms.
 #[cfg(not(windows))]
 pub fn apply_window_icon() -> bool {
+    false
+}
+
+/// No-op on other platforms.
+#[cfg(not(windows))]
+pub fn minimize_window() -> bool {
+    false
+}
+
+/// No-op on other platforms.
+#[cfg(not(windows))]
+pub fn apply_window_chrome() -> bool {
     false
 }
 

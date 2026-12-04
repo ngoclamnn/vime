@@ -5,49 +5,21 @@
 //! not set. Assigning it explicitly also refreshes the shell's cached entry.
 
 use std::os::windows::ffi::OsStrExt;
-use std::sync::atomic::{AtomicIsize, Ordering};
 
-use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+use windows_sys::Win32::Foundation::LPARAM;
 use windows_sys::Win32::UI::Shell::ExtractIconExW;
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, SendMessageW,
-    ICON_BIG, ICON_SMALL, WM_SETICON,
-};
+use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, ICON_BIG, ICON_SMALL, WM_SETICON};
 
-static FOUND: AtomicIsize = AtomicIsize::new(0);
-
-unsafe extern "system" fn find_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    let pid = lparam as *const u32;
-    let mut window_pid = 0u32;
-    GetWindowThreadProcessId(hwnd, &mut window_pid);
-
-    if window_pid != *pid || IsWindowVisible(hwnd) == 0 {
-        return 1;
-    }
-
-    // The Slint window is the only visible top-level window with a title.
-    let mut title = [0u16; 8];
-    let len = GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32);
-    if len > 0 {
-        FOUND.store(hwnd as isize, Ordering::Relaxed);
-        return 0;
-    }
-    1
-}
+use crate::window::window_handle;
 
 /// Apply the executable's icon to Vime's main window.
 ///
 /// Returns `false` while the window is not created yet, so callers can retry.
 pub fn apply_window_icon() -> bool {
     unsafe {
-        let pid = std::process::id();
-        FOUND.store(0, Ordering::Relaxed);
-        EnumWindows(Some(find_window), &pid as *const u32 as LPARAM);
-
-        let hwnd = FOUND.load(Ordering::Relaxed) as HWND;
-        if hwnd.is_null() {
+        let Some(hwnd) = window_handle() else {
             return false;
-        }
+        };
 
         let Ok(exe) = std::env::current_exe() else {
             return false;
